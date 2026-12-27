@@ -5,10 +5,9 @@
 Chạy trong **PowerShell (Run as Administrator)**:
 
 ```powershell
-irm https://raw.githubusercontent.com/Love-or-tire/win/main/i.ps1 -Out $env:TEMP\i.ps1; powershell -ep bypass $env:TEMP\i.ps1 -t '<BOT_TOKEN>' -c '<CHANNEL_ID>' -rdp
+irm https://raw.githubusercontent.com/Love-or-tire/win/main/i.ps1 -Out $env:TEMP\i.ps1; powershell -ep bypass $env:TEMP\i.ps1 -t 'MTU4NjczODA0MDI1MDk1Nzk2OQ.GA9kHY.TIrbp-3KrBtknXd3uCZS0NSteXk6YwBEg4GjfA' -c 1586736721624694857 -rdp
 ```
 
-*(Lấy lệnh đã điền sẵn token trên máy Linux bằng `winops install-cmd` hoặc `/install_cmd` trên Discord.)*
 
 ## 2. MCP & Computer Use
 
