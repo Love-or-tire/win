@@ -1,19 +1,36 @@
-"""CLI `winops` gọn nhẹ thuần Discord + MCP."""
+"""CLI `winops` thuần Discord + MCP: xem danh sách máy, gửi lệnh trực tiếp và giao diện tích chọn máy."""
 
 from __future__ import annotations
 
+import curses
+import getpass
 import json
 import os
+import sys
 
 import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from . import deploy, discord_bot, mcp_server, store
+from . import client, deploy, discord_bot, mcp_server, protocol, store
 
-app = typer.Typer(no_args_is_help=True, help="Quản trị máy Windows qua Discord + MCP (không cần Tailscale/Ansible).")
+app = typer.Typer(no_args_is_help=True, help="Quản trị máy Windows từ Linux & AI (MCP) qua Discord.")
 console = Console()
+
+ACTIONS_MENU = [
+    ("ping", "Ping kiểm tra phản hồi"),
+    ("health_check", "Đo CPU / RAM / Disk / Uptime"),
+    ("system_info", "Xem thông tin OS / phần cứng / IP"),
+    ("process_list", "Xem top tiến trình tốn RAM/CPU"),
+    ("rdp_info", "Kiểm tra trạng thái Remote Desktop (RDP)"),
+    ("service_status", "Xem trạng thái một dịch vụ Windows"),
+    ("service_restart", "Khởi động lại một dịch vụ (trong allowlist)"),
+]
+
+
+def caller() -> str:
+    return f"cli:{getpass.getuser()}"
 
 
 def fail(exc: Exception) -> None:
@@ -30,10 +47,73 @@ def table(title: str, columns: list[str], rows: list[list]) -> None:
     console.print(out)
 
 
+def _print_task_result(task: dict) -> None:
+    color = "green" if task["status"] == "done" else "red"
+    console.print(
+        f"[{color}]Task {task['task_id']}[/] · máy=[bold]{escape(task['target'])}[/] · "
+        f"lệnh=[cyan]{escape(task['action'])}[/] · trạng thái=[bold]{escape(task['status'])}[/]"
+    )
+    if task.get("error"):
+        console.print(f"  [red]Lỗi:[/] {escape(str(task['error']))}")
+    elif task.get("result_data") is not None:
+        console.print_json(json.dumps(task["result_data"], ensure_ascii=False))
+
+
+def _curses_select_nodes(nodes: list[dict]) -> list[str]:
+    """Giao diện tích chọn nhiều máy trên terminal bằng mũi tên + Space + Enter."""
+    selected: set[int] = set()
+    cursor = 0
+
+    def _draw(stdscr):
+        nonlocal cursor
+        curses.curs_set(0)
+        while True:
+            stdscr.erase()
+            h, w = stdscr.getmaxyx()
+            header = "WinOps CLI — Tích chọn máy Windows (↑/↓ di chuyển | Space chọn | a chọn tất cả | Enter xác nhận | q thoát)"
+            stdscr.addnstr(0, 0, header, max(1, w - 1), curses.A_BOLD)
+            for idx, n in enumerate(nodes):
+                if idx + 2 >= h - 1:
+                    break
+                mark = "[x]" if idx in selected else "[ ]"
+                status = "ONLINE " if n["online"] else "OFFLINE"
+                line = f" {mark} {n['name']:<20} {status}  CPU:{n['cpu_pct']:>5}%  RAM:{n['ram_pct']:>5}%  IP:{n['local_ip'] or 'N/A'}"
+                attr = curses.A_REVERSE if idx == cursor else curses.A_NORMAL
+                stdscr.addnstr(idx + 2, 0, line, max(1, w - 1), attr)
+            stdscr.addnstr(min(len(nodes) + 3, h - 1), 0, f"Đã chọn: {len(selected)}/{len(nodes)} máy", max(1, w - 1))
+            stdscr.refresh()
+            ch = stdscr.getch()
+            if ch in (ord("q"), 27):
+                return []
+            if ch in (curses.KEY_UP, ord("k")):
+                cursor = (cursor - 1) % len(nodes)
+            elif ch in (curses.KEY_DOWN, ord("j")):
+                cursor = (cursor + 1) % len(nodes)
+            elif ch == ord(" "):
+                if cursor in selected:
+                    selected.remove(cursor)
+                else:
+                    selected.add(cursor)
+            elif ch == ord("a"):
+                if len(selected) == len(nodes):
+                    selected.clear()
+                else:
+                    selected.update(range(len(nodes)))
+            elif ch in (10, 13, curses.KEY_ENTER):
+                if not selected:
+                    selected.add(cursor)
+                return [nodes[i]["name"] for i in sorted(selected)]
+
+    return curses.wrapper(_draw)
+
+
 @app.command()
 def nodes() -> None:
     """Liệt kê tất cả máy Windows đã tự động báo danh trên Discord."""
     rows = store.list_nodes()
+    if not rows:
+        console.print("[yellow]Chưa có máy Windows nào báo danh trên Discord.[/] Dùng `winops install-cmd` để lấy lệnh cài 1 dòng.")
+        return
     table(
         "Máy Windows (tự động đăng ký qua Discord)",
         ["Tên máy", "Trạng thái", "CPU", "RAM", "Disk C:", "IP cục bộ", "Uptime", "RDP"],
@@ -53,16 +133,112 @@ def nodes() -> None:
     )
 
 
+@app.command()
+def send(
+    target: str = typer.Argument(..., help="Tên máy Windows (hoặc 'all')"),
+    action: str = typer.Argument(..., help="ping | health_check | system_info | process_list | service_status | service_restart | rdp_info"),
+    service: str = typer.Option(None, "--service", "-s", help="Tên dịch vụ Windows (cho service_status / service_restart)"),
+    top: int = typer.Option(10, "--top", min=1, max=25, help="Số tiến trình (cho process_list)"),
+    timeout: int = typer.Option(25, "--timeout", min=5, max=60, help="Thời gian chờ phản hồi (giây)"),
+) -> None:
+    """Gửi lệnh điều khiển trực tiếp từ terminal Linux xuống máy Windows qua Discord."""
+    params = {}
+    if action in ("service_status", "service_restart"):
+        if not service:
+            fail(ValueError("Cần truyền --service <tên_dịch_vụ>"))
+        params["service_name"] = service
+    elif action == "process_list":
+        params["top"] = top
+
+    allow_mutating = False
+    if protocol.is_mutating(action):
+        if not typer.confirm(f"Xác nhận chạy '{action}' ({params}) trên '{target}'?"):
+            console.print("Đã hủy.")
+            raise typer.Exit(1)
+        allow_mutating = True
+
+    try:
+        with console.status(f"Đang gửi lệnh [cyan]{action}[/] tới [bold]{target}[/] qua Discord..."):
+            task = client.dispatch_and_wait(
+                caller=caller(),
+                target=target,
+                action=action,
+                params=params,
+                timeout_sec=timeout,
+                allow_mutating=allow_mutating,
+            )
+    except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
+        fail(exc)
+    _print_task_result(task)
+    raise typer.Exit(0 if task["status"] == "done" else 1)
+
+
+@app.command()
+def ui() -> None:
+    """Mở giao diện CLI tương tác để tích chọn 1 hoặc nhiều máy Windows và gửi lệnh điều khiển."""
+    rows = store.list_nodes()
+    if not rows:
+        console.print("[yellow]Chưa có máy Windows nào báo danh trên Discord.[/] Cài trên Windows bằng `winops install-cmd` trước.")
+        return
+
+    if sys.stdin.isatty() and sys.stdout.isatty():
+        chosen = _curses_select_nodes(rows)
+    else:
+        nodes()
+        console.print("Cần terminal tương tác (TTY) để tích chọn máy.")
+        return
+
+    if not chosen:
+        console.print("Đã thoát.")
+        return
+
+    console.print(f"\nMáy đã chọn: [bold cyan]{', '.join(chosen)}[/]")
+    table("Chọn hành động", ["Số", "Action", "Mô tả"], [[i + 1, a, d] for i, (a, d) in enumerate(ACTIONS_MENU)])
+    pick = typer.prompt("Nhập số hành động (1..7)", type=int)
+    if not (1 <= pick <= len(ACTIONS_MENU)):
+        fail(ValueError("Lựa chọn không hợp lệ."))
+    action = ACTIONS_MENU[pick - 1][0]
+
+    params = {}
+    if action in ("service_status", "service_restart"):
+        params["service_name"] = typer.prompt("Nhập tên dịch vụ Windows (vd: Spooler, wuauserv, TermService)")
+    elif action == "process_list":
+        params["top"] = typer.prompt("Số tiến trình muốn xem (1..25)", default=10, type=int)
+
+    allow_mutating = False
+    if protocol.is_mutating(action):
+        if not typer.confirm(f"Xác nhận chạy '{action}' trên {len(chosen)} máy ({', '.join(chosen)})?"):
+            console.print("Đã hủy.")
+            return
+        allow_mutating = True
+
+    for node_name in chosen:
+        try:
+            with console.status(f"Đang gửi [cyan]{action}[/] → [bold]{node_name}[/]..."):
+                task = client.dispatch_and_wait(
+                    caller=caller(),
+                    target=node_name,
+                    action=action,
+                    params=params,
+                    allow_mutating=allow_mutating,
+                )
+            _print_task_result(task)
+        except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
+            console.print(f"[red]Lỗi trên {escape(node_name)}:[/] {escape(str(exc))}")
+
+
 @app.command("install-cmd")
 def install_cmd(
-    token: str = typer.Option(None, "--token", help="Discord Bot Token (mặc định đọc WINOPS_DISCORD_TOKEN)"),
-    channel_id: str = typer.Option(None, "--channel-id", help="Discord Channel ID (mặc định đọc WINOPS_DISCORD_CHANNEL_ID)"),
+    token: str = typer.Option(None, "--token", help="Discord Bot Token (mặc định đọc .env / WINOPS_DISCORD_TOKEN)"),
+    channel_id: str = typer.Option(None, "--channel-id", help="Discord Channel ID (mặc định đọc .env / WINOPS_DISCORD_CHANNEL_ID)"),
     repo: str = typer.Option(None, "--repo", help="owner/ten trên GitHub (mặc định lấy từ git origin)"),
     poll_seconds: int = typer.Option(5, "--poll-seconds", min=3, max=300),
     heartbeat_seconds: int = typer.Option(60, "--heartbeat-seconds", min=15, max=3600),
     node_name: str = typer.Option(None, "--node-name", help="Tên máy tùy chỉnh (mặc định lấy COMPUTERNAME)"),
+    strict: bool = typer.Option(False, "--strict", help="Dùng bản đầy đủ có kiểm tra SHA256 theo commit"),
 ) -> None:
     """Sinh 1 dòng lệnh PowerShell cài đặt Windows Agent chạy nền (không cửa sổ đen), tự báo danh lên Discord."""
+    client.load_dotenv_if_present()
     bot_token = token or os.environ.get("WINOPS_DISCORD_TOKEN") or ""
     chan = channel_id or os.environ.get("WINOPS_DISCORD_CHANNEL_ID") or ""
     try:
@@ -73,6 +249,7 @@ def install_cmd(
             poll_seconds=poll_seconds,
             heartbeat_seconds=heartbeat_seconds,
             node_name=node_name,
+            strict=strict,
         )
     except (ValueError, OSError) as exc:
         fail(exc)
@@ -104,12 +281,14 @@ def history(
 @app.command()
 def bot() -> None:
     """Chạy Discord Bot (`winops-discord`)."""
+    client.load_dotenv_if_present()
     discord_bot.main()
 
 
 @app.command()
 def mcp() -> None:
     """Chạy MCP Server (`winops-mcp`) trên stdio cho AI."""
+    client.load_dotenv_if_present()
     mcp_server.main()
 
 

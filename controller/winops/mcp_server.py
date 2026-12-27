@@ -2,16 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
-import time
-import urllib.error
-import urllib.request
 from typing import Any
 
 from fastmcp import FastMCP
 
-from . import protocol, store
+from . import client, protocol, store
 
 mcp = FastMCP(
     "winops",
@@ -24,42 +20,9 @@ mcp = FastMCP(
     ),
 )
 
-DISCORD_API = "https://discord.com/api/v10"
-
 
 def _caller() -> str:
     return "mcp:" + os.environ.get("WINOPS_CALLER", "ai")
-
-
-def _send_discord_command(task: dict[str, Any]) -> None:
-    token = (os.environ.get("WINOPS_DISCORD_TOKEN") or "").strip()
-    channel_id = (os.environ.get("WINOPS_DISCORD_CHANNEL_ID") or "").strip()
-    if not token or not channel_id:
-        raise RuntimeError("Thiếu WINOPS_DISCORD_TOKEN hoặc WINOPS_DISCORD_CHANNEL_ID cho winops-mcp.")
-    content = protocol.encode_message(
-        protocol.PREFIX_CMD,
-        {
-            "task_id": task["task_id"],
-            "target": task["target"],
-            "action": task["action"],
-            "params": task["params"],
-        },
-    )
-    req = urllib.request.Request(
-        f"{DISCORD_API}/channels/{channel_id}/messages",
-        data=json.dumps({"content": content}).encode("utf-8"),
-        headers={
-            "Authorization": f"Bot {token}",
-            "Content-Type": "application/json",
-            "User-Agent": "WinOps-MCP/0.2",
-        },
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            resp.read()
-    except urllib.error.URLError as exc:
-        raise RuntimeError(f"Gửi lệnh lên Discord thất bại: {exc}") from exc
 
 
 def _dispatch_and_wait(
@@ -68,25 +31,14 @@ def _dispatch_and_wait(
     params: dict[str, Any] | None = None,
     timeout_sec: int = 25,
 ) -> dict[str, Any]:
-    clean_target, clean_action, clean_params = protocol.validate_command(target, action, params)
-    if protocol.is_mutating(clean_action):
-        raise protocol.ProtocolError("Không gọi trực tiếp action thay đổi hệ thống; dùng plan_service_restart.")
-    task = store.create_task(
+    return client.dispatch_and_wait(
         caller=_caller(),
-        target=clean_target,
-        action=clean_action,
-        params=clean_params,
-        status="sent",
+        target=target,
+        action=action,
+        params=params,
+        timeout_sec=timeout_sec,
+        allow_mutating=False,
     )
-    _send_discord_command(task)
-    deadline = time.monotonic() + max(5, min(timeout_sec, 60))
-    while time.monotonic() < deadline:
-        latest = store.get_task(task["task_id"])
-        if latest and latest["status"] in ("done", "failed"):
-            return latest
-        time.sleep(0.5)
-    store.set_task_status(task["task_id"], "timeout", expected="sent")
-    return store.get_task(task["task_id"]) or task
 
 
 @mcp.tool
