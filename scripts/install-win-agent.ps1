@@ -14,8 +14,11 @@
 #>
 [CmdletBinding()]
 param(
+    [Alias('t')]
     [string]$BotToken,
+    [Alias('c')]
     [string]$ChannelId,
+    [Alias('n')]
     [string]$NodeName = $env:COMPUTERNAME,
     [ValidateRange(3, 300)]
     [int]$PollSeconds = 5,

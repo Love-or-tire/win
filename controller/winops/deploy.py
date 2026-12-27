@@ -1,4 +1,4 @@
-"""Sinh lệnh 1 dòng cài Windows Agent (kiểm SHA256 đúng commit trên GitHub)."""
+"""Sinh lệnh 1 dòng cài Windows Agent (bản gọn mặc định, hoặc bản strict kiểm SHA256)."""
 
 from __future__ import annotations
 
@@ -33,6 +33,18 @@ def _ps_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def _resolve_slug(repo: Path, slug: str | None) -> str:
+    if slug is None:
+        url = _git(repo, "remote", "get-url", "origin")
+        match = re.search(r"github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$", url)
+        if not match:
+            raise ValueError("origin không phải kho GitHub; dùng --repo owner/ten.")
+        slug = match.group(1)
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", slug):
+        raise ValueError(f"--repo phải có dạng owner/ten: {slug!r}")
+    return slug
+
+
 def windows_install_command(
     *,
     bot_token: str,
@@ -41,8 +53,9 @@ def windows_install_command(
     poll_seconds: int = 5,
     heartbeat_seconds: int = 60,
     node_name: str | None = None,
+    strict: bool = False,
 ) -> str:
-    """Sinh 1 dòng lệnh PowerShell cài đặt Windows Agent chạy nền (không cửa sổ đen), tự báo danh lên Discord."""
+    """Sinh 1 dòng lệnh PowerShell cài đặt Windows Agent chạy nền (không cửa sổ đen)."""
     token = bot_token.strip()
     if not token or "." not in token:
         raise ValueError("bot_token không hợp lệ.")
@@ -57,27 +70,29 @@ def windows_install_command(
         node_name = protocol.validate_node_name(node_name)
 
     repo = repo_root()
+    resolved_slug = _resolve_slug(repo, slug)
+
+    extra = ""
+    if poll_seconds != 5:
+        extra += f" -PollSeconds {poll_seconds}"
+    if heartbeat_seconds != 60:
+        extra += f" -HeartbeatSeconds {heartbeat_seconds}"
+    if node_name:
+        extra += f" -n {_ps_quote(node_name)}"
+
+    if not strict:
+        return (
+            f"irm https://raw.githubusercontent.com/{resolved_slug}/main/i.ps1 -Out $env:TEMP\\i.ps1; "
+            f"powershell -ep bypass $env:TEMP\\i.ps1 -t {_ps_quote(token)} -c {chan}{extra}"
+        )
+
     if _git(repo, "status", "--porcelain", "--", AGENT_SCRIPT):
         raise ValueError(f"{AGENT_SCRIPT} có thay đổi chưa commit: commit và push trước.")
-    if slug is None:
-        url = _git(repo, "remote", "get-url", "origin")
-        match = re.search(r"github\.com[:/]([^/]+/[^/]+?)(\.git)?/?$", url)
-        if not match:
-            raise ValueError("origin không phải kho GitHub; dùng --repo owner/ten.")
-        slug = match.group(1)
-    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", slug):
-        raise ValueError(f"--repo phải có dạng owner/ten: {slug!r}")
-
     commit = _git(repo, "rev-parse", "HEAD")
     digest = hashlib.sha256((repo / AGENT_SCRIPT).read_bytes()).hexdigest().upper()
-
-    extra = f" -PollSeconds {poll_seconds} -HeartbeatSeconds {heartbeat_seconds}"
-    if node_name:
-        extra += f" -NodeName {_ps_quote(node_name)}"
-
     return (
         f"$a=\"$env:TEMP\\winops-install.ps1\"; "
-        f"iwr -UseBasicParsing https://raw.githubusercontent.com/{slug}/{commit}/{AGENT_SCRIPT} -OutFile $a; "
+        f"iwr -UseBasicParsing https://raw.githubusercontent.com/{resolved_slug}/{commit}/{AGENT_SCRIPT} -OutFile $a; "
         f"if((Get-FileHash $a -Algorithm SHA256).Hash -ne '{digest}'){{throw 'Sai checksum, không chạy'}}; "
-        f"powershell -ExecutionPolicy Bypass -File $a -BotToken {_ps_quote(token)} -ChannelId '{chan}'{extra}"
+        f"powershell -ExecutionPolicy Bypass -File $a -t {_ps_quote(token)} -c {chan}{extra}"
     )

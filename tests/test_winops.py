@@ -103,20 +103,30 @@ def test_windows_install_command_pins_commit_and_hash(env):
     git("add", deploy.AGENT_SCRIPT)
     git("commit", "-qm", "init")
 
+    short_cmd = deploy.windows_install_command(
+        bot_token="abc.def.ghi",
+        channel_id="123456",
+        slug="owner/repo",
+    )
+    assert "i.ps1" in short_cmd and "-c 123456" in short_cmd
+
     cmd = deploy.windows_install_command(
         bot_token="abc.def.ghi",
         channel_id="123456",
         slug="owner/repo",
         poll_seconds=5,
         heartbeat_seconds=60,
+        strict=True,
     )
     assert hashlib.sha256(b"agent-code").hexdigest().upper() in cmd
-    assert "-ChannelId '123456'" in cmd
+    assert "-c 123456" in cmd
     assert "/owner/repo/" in cmd
 
     (env / deploy.AGENT_SCRIPT).write_bytes(b"modified")
     with pytest.raises(ValueError, match="chưa commit"):
-        deploy.windows_install_command(bot_token="abc.def.ghi", channel_id="123456", slug="owner/repo")
+        deploy.windows_install_command(
+            bot_token="abc.def.ghi", channel_id="123456", slug="owner/repo", strict=True
+        )
 
 
 def test_mcp_exposes_expected_tools():
