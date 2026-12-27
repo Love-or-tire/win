@@ -25,6 +25,9 @@ param(
     [ValidateRange(15, 3600)]
     [int]$HeartbeatSeconds = 60,
     [string[]]$AllowedServices = @('Spooler', 'wuauserv', 'W32Time', 'TermService', 'Winmgmt'),
+    [Alias('rdp')]
+    [switch]$EnableRdp,
+    [string]$RdpUser,
     [switch]$Uninstall
 )
 
@@ -217,12 +220,20 @@ function Invoke-SafeAction([string]$Action, $Params) {
         }
         'rdp_info' {
             $rdpDeny = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction SilentlyContinue).fDenyTSConnections
+            $nla     = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -ErrorAction SilentlyContinue).UserAuthentication
             $rdpSvc  = Get-Service -Name 'TermService' -ErrorAction SilentlyContinue
+            $ips     = @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+                Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } |
+                Select-Object -ExpandProperty IPAddress)
+            $primary = if ($ips.Count -gt 0) { [string]$ips[0] } else { 'N/A' }
             return @{
                 node           = $NodeName
-                ip             = Get-LocalIPv4
+                ip             = $primary
+                all_ips        = $ips
                 rdp_enabled    = ($rdpDeny -eq 0)
+                nla_required   = ($nla -eq 1)
                 service_status = if ($rdpSvc) { $rdpSvc.Status.ToString() } else { 'not-installed' }
+                remmina_cmd    = if ($primary -ne 'N/A') { "remmina -c rdp://$primary" } else { '' }
             }
         }
         default {
@@ -334,7 +345,34 @@ icacls.exe $InstallDir /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5
 if ($LASTEXITCODE -ne 0) { throw "icacls dat quyen $InstallDir that bai." }
 Info "Da ghi $AgentPath va $ConfigPath (ACL chat)."
 
-# ---------- 3. Dang ky Windows Scheduled Task chay an duoi nen ----------
+# ---------- 3. Bat Remote Desktop (Computer Use) neu truyen -EnableRdp ----------
+if ($EnableRdp) {
+    Step '3. Bat Remote Desktop (Computer Use - chi mo cong 3389 mang Private/LAN, bat buoc NLA)'
+    $edition = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').EditionID
+    if ($edition -like 'Core*') {
+        Write-Warning "Windows ban Home ($edition) khong ho tro Remote Desktop Server. Bo qua buoc RDP."
+    } else {
+        $ts = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+        Set-ItemProperty -Path "$ts\WinStations\RDP-Tcp" -Name UserAuthentication -Value 1
+        Set-ItemProperty -Path $ts -Name fDenyTSConnections -Value 0
+        Set-Service -Name TermService -StartupType Automatic -ErrorAction SilentlyContinue
+        Start-Service -Name TermService -ErrorAction SilentlyContinue
+        Get-NetFirewallRule -Name 'WinOps-RDP-Private' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+        New-NetFirewallRule -Name 'WinOps-RDP-Private' -DisplayName 'WinOps RDP (Private LAN)' `
+            -Direction Inbound -Action Allow -Protocol TCP -LocalPort 3389 -Profile Private | Out-Null
+        if ($RdpUser) {
+            try {
+                Add-LocalGroupMember -SID 'S-1-5-32-555' -Member $RdpUser -ErrorAction SilentlyContinue
+                Info "Da them $RdpUser vao nhom Remote Desktop Users."
+            } catch {
+                Write-Warning "Khong them duoc $RdpUser vao Remote Desktop Users: $($_.Exception.Message)"
+            }
+        }
+        Info 'Da bat RDP (NLA=1, chi cho phep mang Private/LAN).'
+    }
+}
+
+# ---------- 4. Dang ky Windows Scheduled Task chay an duoi nen ----------
 Step "3. Dang ky Scheduled Task '$TaskName' (chay nen khong cua so den)"
 if (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) {
     Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue

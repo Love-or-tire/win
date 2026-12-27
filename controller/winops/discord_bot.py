@@ -440,14 +440,16 @@ def create_bot(cfg: BotConfig):
         embed.description = "\n".join(lines) if lines else "Chưa có tác vụ nào."
         await interaction.followup.send(embed=embed)
 
-    @client.tree.command(name="install_cmd", description="Sinh 1 dòng lệnh PowerShell cài Windows Agent (chạy nền không cửa sổ)")
+    @client.tree.command(name="install_cmd", description="Sinh 1 dòng lệnh PowerShell cài Windows Agent (chạy nền + bật sẵn RDP)")
     @app_commands.describe(
+        enable_rdp="Bật sẵn Remote Desktop cho Computer Use (Windows Pro, mặc định True)",
         poll_seconds="Chu kỳ kiểm tra lệnh mới (giây, mặc định 5)",
         heartbeat_seconds="Chu kỳ gửi heartbeat (giây, mặc định 60)",
         node_name="Tên hiển thị tùy chỉnh (mặc định tự lấy tên máy Windows)",
     )
     async def cmd_install_cmd(
         interaction: discord.Interaction,
+        enable_rdp: bool = True,
         poll_seconds: int = 5,
         heartbeat_seconds: int = 60,
         node_name: str | None = None,
@@ -463,6 +465,7 @@ def create_bot(cfg: BotConfig):
                 poll_seconds=poll_seconds,
                 heartbeat_seconds=heartbeat_seconds,
                 node_name=node_name,
+                enable_rdp=enable_rdp,
             )
             await interaction.followup.send(
                 "Dán lệnh sau vào **PowerShell (Run as Administrator)** trên máy Windows "

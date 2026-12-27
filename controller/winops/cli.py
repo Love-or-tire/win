@@ -227,6 +227,42 @@ def ui() -> None:
             console.print(f"[red]Lỗi trên {escape(node_name)}:[/] {escape(str(exc))}")
 
 
+@app.command()
+def rdp(
+    target: str = typer.Argument(..., help="Tên máy Windows cần mở phiên Computer Use (RDP)"),
+    user: str = typer.Option(None, "--user", "-u", help="Tài khoản đăng nhập Windows (vd: aiuser)"),
+    open_remmina: bool = typer.Option(False, "--open", help="Tự mở cửa sổ Remmina ngay trên máy Linux"),
+) -> None:
+    """Kiểm tra trạng thái RDP (Computer Use) qua Discord và tạo/mở kết nối Remmina từ Linux."""
+    import shutil
+    import subprocess
+
+    try:
+        with console.status(f"Đang hỏi thông tin RDP từ [bold]{target}[/] qua Discord..."):
+            task = client.dispatch_and_wait(caller=caller(), target=target, action="rdp_info")
+    except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
+        fail(exc)
+    if task["status"] != "done" or not isinstance(task.get("result_data"), dict):
+        _print_task_result(task)
+        raise typer.Exit(1)
+
+    info = task["result_data"]
+    ip = info.get("ip") or ""
+    enabled = bool(info.get("rdp_enabled"))
+    uri = f"rdp://{user}@{ip}" if (user and ip) else (f"rdp://{ip}" if ip else "")
+
+    console.print(f"Máy: [bold]{escape(target)}[/] · IP: [cyan]{escape(ip or 'N/A')}[/] · RDP: {'[green]BẬT[/]' if enabled else '[red]TẮT[/]'}")
+    if not enabled:
+        console.print("[yellow]RDP đang tắt trên máy Windows.[/] Cài lại với cờ `-rdp` (Windows Pro) hoặc bật trong Settings → Remote Desktop.")
+        raise typer.Exit(1)
+    console.print(f"Lệnh mở màn hình (Computer Use): [bold]remmina -c {escape(uri)}[/]")
+    if open_remmina and uri:
+        if not shutil.which("remmina"):
+            fail(RuntimeError("Chưa cài Remmina trên Linux. Cài bằng: sudo apt install remmina remmina-plugin-rdp"))
+        subprocess.Popen(["remmina", "-c", uri], start_new_session=True)
+        console.print("[green]Đã mở Remmina! Bạn hoặc AI (qua computer-use-linux) có thể thao tác trong cửa sổ này.[/]")
+
+
 @app.command("install-cmd")
 def install_cmd(
     token: str = typer.Option(None, "--token", help="Discord Bot Token (mặc định đọc .env / WINOPS_DISCORD_TOKEN)"),
@@ -235,6 +271,7 @@ def install_cmd(
     poll_seconds: int = typer.Option(5, "--poll-seconds", min=3, max=300),
     heartbeat_seconds: int = typer.Option(60, "--heartbeat-seconds", min=15, max=3600),
     node_name: str = typer.Option(None, "--node-name", help="Tên máy tùy chỉnh (mặc định lấy COMPUTERNAME)"),
+    enable_rdp: bool = typer.Option(True, "--rdp/--no-rdp", help="Bật sẵn Remote Desktop (Computer Use, Windows Pro)"),
     strict: bool = typer.Option(False, "--strict", help="Dùng bản đầy đủ có kiểm tra SHA256 theo commit"),
 ) -> None:
     """Sinh 1 dòng lệnh PowerShell cài đặt Windows Agent chạy nền (không cửa sổ đen), tự báo danh lên Discord."""
@@ -249,6 +286,7 @@ def install_cmd(
             poll_seconds=poll_seconds,
             heartbeat_seconds=heartbeat_seconds,
             node_name=node_name,
+            enable_rdp=enable_rdp,
             strict=strict,
         )
     except (ValueError, OSError) as exc:

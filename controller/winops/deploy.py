@@ -53,6 +53,7 @@ def windows_install_command(
     poll_seconds: int = 5,
     heartbeat_seconds: int = 60,
     node_name: str | None = None,
+    enable_rdp: bool = False,
     strict: bool = False,
 ) -> str:
     """Sinh 1 dòng lệnh PowerShell cài đặt Windows Agent chạy nền (không cửa sổ đen)."""
@@ -73,6 +74,8 @@ def windows_install_command(
     resolved_slug = _resolve_slug(repo, slug)
 
     extra = ""
+    if enable_rdp:
+        extra += " -rdp"
     if poll_seconds != 5:
         extra += f" -PollSeconds {poll_seconds}"
     if heartbeat_seconds != 60:
