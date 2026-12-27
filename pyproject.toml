@@ -17,11 +17,13 @@ dependencies = [
 
 [project.optional-dependencies]
 ansible = ["ansible-core>=2.18"]
+discord = ["discord.py>=2.4"]
 dev = ["pytest>=8"]
 
 [project.scripts]
 winops = "winops.cli:app"
 winops-mcp = "winops.mcp_server:main"
+winops-discord = "winops.discord_bot:main"
 
 [tool.setuptools.packages.find]
 where = ["controller"]

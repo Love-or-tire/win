@@ -139,6 +139,20 @@ AI cần một công cụ điều khiển màn hình Linux (ví dụ MCP `linux-
 - `--check` chỉ là mô phỏng. Với `app_deploy`, bước cài không được chạy thử.
 - Tài khoản SSH thuộc Administrators có toàn quyền trên máy Windows đó. Hãy bảo vệ máy Linux và private key.
 
+## Tích hợp Discord Bot & Windows Background Heartbeat Agent
+
+Xem hướng dẫn đầy đủ tại [docs/discord.md](docs/discord.md):
+
+- **Windows Background Agent (1 lệnh cài, chạy ẩn không cửa sổ đen):** cài bằng Windows Scheduled Task (`WinOps-Discord-Heartbeat`), định kỳ gửi trạng thái CPU/RAM/Disk/Uptime/Tailscale/SSH/RDP vào Discord Webhook.
+  ```bash
+  # Cài trọn bộ (Tailscale + OpenSSH + RDP + Discord Heartbeat Agent):
+  winops win-command --disable-sleep --remote-desktop --discord-webhook "https://discord.com/api/webhooks/..."
+
+  # Hoặc chỉ cài riêng Discord Heartbeat Agent:
+  winops discord-command --webhook "https://discord.com/api/webhooks/..." --interval 5
+  ```
+- **Discord Bot (`winops-discord`):** chạy trên máy Linux controller, hỗ trợ đầy đủ slash command quản trị `winops` (`/nodes`, `/health`, `/service`, `/deploy`, `/apply`, `/history`, `/add_node`, `/win_command`, `/agent_command`) và Computer Use (`/rdp`), có nút xác nhận cho mọi tác vụ thay đổi hệ thống và cảnh báo tự động khi node đổi trạng thái online/offline.
+
 ## Test
 
 ```bash

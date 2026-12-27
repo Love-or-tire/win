@@ -5,3 +5,5 @@ __pycache__/
 *.retry
 *.msi
 ansible/inventory.yml
+
+.env

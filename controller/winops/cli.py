@@ -69,15 +69,34 @@ def win_command(
     repo: str = typer.Option(None, help="owner/ten trên GitHub (mặc định lấy từ git origin)"),
     disable_sleep: bool = typer.Option(False, "--disable-sleep"),
     remote_desktop: bool = typer.Option(False, "--remote-desktop", help="Bật RDP (Windows Pro)"),
+    discord_webhook: str = typer.Option(None, "--discord-webhook", help="Cài kèm Windows Heartbeat Agent gửi vào Discord Webhook"),
+    heartbeat_minutes: int = typer.Option(5, "--heartbeat-minutes", min=1, max=1440, help="Chu kỳ báo cáo Discord (phút)"),
 ) -> None:
     """In lệnh một dòng để dán vào PowerShell (Administrator) trên máy Windows."""
     extra = [flag for flag, on in (("-DisableSleep", disable_sleep),
                                    ("-EnableRemoteDesktop", remote_desktop)) if on]
     try:
-        command = deploy.windows_command(pubkey, repo, extra)
+        command = deploy.windows_command(
+            pubkey, repo, extra, discord_webhook=discord_webhook, heartbeat_minutes=heartbeat_minutes
+        )
     except (ValueError, OSError) as exc:
         fail(exc)
     typer.echo(command)  # không qua rich để lệnh không bị ngắt dòng
+
+
+@app.command("discord-command")
+def discord_command(
+    webhook: str = typer.Option(..., "--webhook", help="Discord Webhook URL nhận báo cáo định kỳ"),
+    interval: int = typer.Option(5, "--interval", min=1, max=1440, help="Chu kỳ gửi heartbeat (phút)"),
+    node_name: str = typer.Option(None, "--node-name", help="Tên hiển thị của máy (mặc định COMPUTERNAME)"),
+    repo: str = typer.Option(None, help="owner/ten trên GitHub (mặc định lấy từ git origin)"),
+) -> None:
+    """In lệnh một dòng cài Windows Heartbeat Agent chạy nền (không cửa sổ) gọi vào Discord."""
+    try:
+        command = deploy.discord_agent_command(webhook, repo, interval_minutes=interval, node_name=node_name)
+    except (ValueError, OSError) as exc:
+        fail(exc)
+    typer.echo(command)
 
 
 @app.command()
