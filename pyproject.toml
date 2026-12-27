@@ -4,26 +4,24 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "winops"
-version = "0.1.0"
-description = "Quản trị máy Windows qua Tailscale + OpenSSH + Ansible, có audit log và MCP server"
+version = "0.2.0"
+description = "Quản trị và giám sát máy Windows từ Linux & AI (MCP) hoàn toàn qua Discord"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "typer>=0.12",
     "rich>=13",
-    "pyyaml>=6",
     "fastmcp>=2.0",
+    "discord.py>=2.4",
 ]
 
 [project.optional-dependencies]
-ansible = ["ansible-core>=2.18"]
-discord = ["discord.py>=2.4"]
 dev = ["pytest>=8"]
 
 [project.scripts]
 winops = "winops.cli:app"
-winops-mcp = "winops.mcp_server:main"
 winops-discord = "winops.discord_bot:main"
+winops-mcp = "winops.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["controller"]
