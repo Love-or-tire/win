@@ -11,6 +11,7 @@ PREFIX_HEARTBEAT = "[WINOPS:HEARTBEAT]"
 PREFIX_CMD = "[WINOPS:CMD]"
 PREFIX_RESULT = "[WINOPS:RESULT]"
 
+DISCORD_MAX_CONTENT = 1950  # Chừa biên an toàn dưới mức 2000 ký tự của Discord
 NODE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,63}$")
 SERVICE_NAME_RE = re.compile(r"^[A-Za-z0-9_.$-]{1,128}$")
 
@@ -28,7 +29,6 @@ MUTATING_ACTIONS = frozenset({
 })
 ALLOWED_ACTIONS = READ_ONLY_ACTIONS | MUTATING_ACTIONS
 
-# Danh sách dịch vụ Windows an toàn mặc định được phép xem/khởi động lại.
 DEFAULT_ALLOWED_SERVICES = (
     "Spooler",
     "wuauserv",
@@ -66,7 +66,10 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
             raise ProtocolError(f"service_name không hợp lệ: {svc!r}")
         clean_params["service_name"] = svc
     elif action == "process_list":
-        top_n = int(raw.get("top", 10))
+        try:
+            top_n = int(raw.get("top", 10))
+        except (TypeError, ValueError) as exc:
+            raise ProtocolError("top phải là số nguyên.") from exc
         if not (1 <= top_n <= 25):
             raise ProtocolError("top phải nằm trong khoảng 1..25.")
         clean_params["top"] = top_n
@@ -81,8 +84,35 @@ def is_mutating(action: str) -> bool:
 
 
 def encode_message(prefix: str, payload: dict[str, Any]) -> str:
+    """Mã hóa payload thành tin nhắn Discord an toàn dưới ngưỡng 2000 ký tự."""
     body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return f"{prefix} {body}"
+    msg = f"{prefix} {body}"
+    if len(msg) <= DISCORD_MAX_CONTENT:
+        return msg
+
+    # Nếu payload quá dài (vd: danh sách tiến trình hoặc chuỗi lỗi dài), rút gọn an toàn nhưng vẫn giữ JSON hợp lệ
+    compact = dict(payload)
+    if isinstance(compact.get("error"), str) and len(compact["error"]) > 600:
+        compact["error"] = compact["error"][:600] + "...(truncated)"
+    if isinstance(compact.get("data"), dict) and isinstance(compact["data"].get("processes"), list):
+        procs = list(compact["data"]["processes"])
+        while procs and len(f"{prefix} " + json.dumps({**compact, "data": {**compact["data"], "processes": procs, "truncated": True}}, ensure_ascii=False, separators=(",", ":"))) > DISCORD_MAX_CONTENT:
+            procs.pop()
+        compact["data"] = {**compact["data"], "processes": procs, "truncated": True}
+
+    body = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+    msg = f"{prefix} {body}"
+    if len(msg) <= DISCORD_MAX_CONTENT:
+        return msg
+
+    fallback = {
+        k: compact[k]
+        for k in ("task_id", "node", "target", "action", "ok")
+        if k in compact
+    }
+    fallback["truncated"] = True
+    fallback["preview"] = body[: max(100, DISCORD_MAX_CONTENT - len(prefix) - 120)]
+    return f"{prefix} " + json.dumps(fallback, ensure_ascii=False, separators=(",", ":"))
 
 
 def decode_message(content: str) -> tuple[str, dict[str, Any]] | None:

@@ -1,10 +1,13 @@
 import asyncio
 import hashlib
+import io
+import json
 import subprocess
+import urllib.error
 
 import pytest
 
-from winops import deploy, discord_bot, protocol, store
+from winops import client, deploy, discord_bot, protocol, store
 
 
 @pytest.fixture(autouse=True)
@@ -14,7 +17,7 @@ def env(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_auto_register_and_list_nodes():
+def test_auto_register_case_insensitive_and_remove_node():
     hello = protocol.encode_message(
         protocol.PREFIX_HELLO,
         {
@@ -38,14 +41,22 @@ def test_auto_register_and_list_nodes():
     assert event1["node"]["is_new"] is True
     assert event1["node"]["online"] is True
 
-    # Lần 2 không còn là máy mới
-    event2 = discord_bot.handle_agent_message(hello)
+    # Gửi lại với chữ thường vẫn gộp đúng vào OFFICE-PC01, không bị tạo 2 dòng
+    hb_lower = protocol.encode_message(
+        protocol.PREFIX_HEARTBEAT,
+        {"node": "office-pc01", "cpu_pct": 20.0, "rdp_enabled": True},
+    )
+    event2 = discord_bot.handle_agent_message(hb_lower)
     assert event2["node"]["is_new"] is False
 
     nodes = store.list_nodes()
     assert len(nodes) == 1
     assert nodes[0]["name"] == "OFFICE-PC01"
-    assert nodes[0]["rdp_enabled"] is True
+    assert nodes[0]["cpu_pct"] == 20.0
+
+    assert store.remove_node("office-pc01") is True
+    assert store.list_nodes() == []
+    assert store.remove_node("office-pc01") is False
 
 
 @pytest.mark.parametrize("target,action,params", [
@@ -53,6 +64,7 @@ def test_auto_register_and_list_nodes():
     ("pc01", "exec_shell", {"cmd": "whoami"}),
     ("pc01", "service_status", {"service_name": "bad;whoami"}),
     ("pc01", "process_list", {"top": 999}),
+    ("pc01", "process_list", {"top": "abc"}),
     ("pc01", "ping", {"extra": "nope"}),
 ])
 def test_protocol_rejects_unsafe_input(target, action, params):
@@ -60,17 +72,88 @@ def test_protocol_rejects_unsafe_input(target, action, params):
         protocol.validate_command(target, action, params)
 
 
-def test_task_lifecycle_and_result_handling():
+def test_encode_message_truncates_safely_under_discord_limit():
+    huge_procs = [{"name": f"process_with_very_long_name_{i}", "pid": i, "ram_mb": 512.5, "cpu_s": 99.1} for i in range(60)]
+    encoded = protocol.encode_message(
+        protocol.PREFIX_RESULT,
+        {"task_id": "t123", "node": "PC01", "ok": True, "data": {"top": 60, "processes": huge_procs}},
+    )
+    assert len(encoded) <= protocol.DISCORD_MAX_CONTENT
+    decoded = protocol.decode_message(encoded)
+    assert decoded is not None
+    prefix, data = decoded
+    assert prefix == protocol.PREFIX_RESULT
+    assert data["task_id"] == "t123"
+    assert data["data"]["truncated"] is True
+
+
+def test_task_lifecycle_and_broadcast_aggregation():
+    # Đơn máy
     task = store.create_task(caller="discord:111", target="PC01", action="ping", status="sent")
     msg = protocol.encode_message(
         protocol.PREFIX_RESULT,
         {"task_id": task["task_id"], "node": "PC01", "ok": True, "data": {"pong": True}},
     )
     event = discord_bot.handle_agent_message(msg)
-    assert event["kind"] == protocol.PREFIX_RESULT
     assert event["task"]["status"] == "done"
-    assert event["task"]["ok"] is True
     assert event["task"]["result_data"] == {"pong": True}
+
+    # Đa máy (broadcast target='all') không bị ghi đè nhau
+    bcast = store.create_task(caller="discord:111", target="all", action="ping", status="sent")
+    for n in ("PC01", "PC02"):
+        m = protocol.encode_message(
+            protocol.PREFIX_RESULT,
+            {"task_id": bcast["task_id"], "node": n, "ok": True, "data": {"pong": n}},
+        )
+        discord_bot.handle_agent_message(m)
+    final = store.get_task(bcast["task_id"])
+    assert final["status"] == "done"
+    assert set(final["result_data"].keys()) == {"PC01", "PC02"}
+    assert "PC01" in final["result_node"] and "PC02" in final["result_node"]
+
+
+def test_rate_limit_retry_and_parallel_dispatch(monkeypatch):
+    monkeypatch.setenv("WINOPS_DISCORD_TOKEN", "a.b.c")
+    monkeypatch.setenv("WINOPS_DISCORD_CHANNEL_ID", "123456")
+
+    calls = {"count": 0}
+
+    class FakeResp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def read(self):
+            return b'{"id": "1"}'
+
+    def fake_urlopen(req, timeout=15):
+        calls["count"] += 1
+        body = json.loads(req.data.decode("utf-8"))
+        _, cmd_payload = protocol.decode_message(body["content"])
+        if calls["count"] == 1:
+            fp = io.BytesIO(b'{"retry_after": 0.05}')
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, fp)
+        # Giả lập Windows Agent trả kết quả ngay vào SQLite
+        store.complete_task(
+            cmd_payload["task_id"],
+            node=cmd_payload["target"],
+            ok=True,
+            data={"pong": cmd_payload["target"]},
+        )
+        return FakeResp()
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    results = client.dispatch_many_and_wait(
+        caller="cli:test",
+        targets=["PC01", "PC02", "PC03"],
+        action="ping",
+        timeout_sec=5,
+    )
+    assert [r["target"] for r in results] == ["PC01", "PC02", "PC03"]
+    assert all(r["status"] == "done" for r in results)
+    assert calls["count"] >= 4  # Có ít nhất 1 lần retry HTTP 429
 
 
 def test_bot_config_and_authorization():
@@ -82,7 +165,9 @@ def test_bot_config_and_authorization():
         "WINOPS_DISCORD_CHANNEL_ID": "999",
         "WINOPS_DISCORD_ALLOWED_USERS": "111, 222",
         "WINOPS_DISCORD_RESTRICT_CHANNEL": "1",
+        "WINOPS_DISCORD_CLEAN_MESSAGES": "0",
     })
+    assert cfg.clean_messages is False
     assert discord_bot.is_authorized(111, 999, cfg) is True
     assert discord_bot.is_authorized(111, 888, cfg) is False
     assert discord_bot.is_authorized(333, 999, cfg) is False
@@ -107,8 +192,9 @@ def test_windows_install_command_pins_commit_and_hash(env):
         bot_token="abc.def.ghi",
         channel_id="123456",
         slug="owner/repo",
+        enable_rdp=True,
     )
-    assert "i.ps1" in short_cmd and "-c 123456" in short_cmd
+    assert "i.ps1" in short_cmd and "-c 123456" in short_cmd and "-rdp" in short_cmd
 
     cmd = deploy.windows_install_command(
         bot_token="abc.def.ghi",
@@ -143,6 +229,7 @@ def test_mcp_exposes_expected_tools():
         "list_nodes",
         "ping_node",
         "check_health",
+        "check_all_nodes",
         "get_system_info",
         "get_processes",
         "check_service",

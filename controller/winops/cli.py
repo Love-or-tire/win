@@ -1,4 +1,4 @@
-"""CLI `winops` thuần Discord + MCP: xem danh sách máy, gửi lệnh trực tiếp và giao diện tích chọn máy."""
+"""CLI `winops` thuần Discord + MCP: dashboard TUI màu trực tiếp, điều khiển song song đa máy & mở Remmina."""
 
 from __future__ import annotations
 
@@ -7,9 +7,10 @@ import getpass
 import json
 import logging
 import os
+import shutil
+import subprocess
 import sys
 import threading
-from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -52,48 +53,86 @@ def table(title: str, columns: list[str], rows: list[list]) -> None:
 
 
 def _print_task_result(task: dict) -> None:
-    color = "green" if task["status"] == "done" else "red"
+    color = "green" if task["status"] == "done" else ("yellow" if task["status"] == "partial_failed" else "red")
     console.print(
         f"[{color}]Task {task['task_id']}[/] · máy=[bold]{escape(task['target'])}[/] · "
         f"lệnh=[cyan]{escape(task['action'])}[/] · trạng thái=[bold]{escape(task['status'])}[/]"
     )
     if task.get("error"):
         console.print(f"  [red]Lỗi:[/] {escape(str(task['error']))}")
-    elif task.get("result_data") is not None:
+    if task.get("result_data") is not None:
         console.print_json(json.dumps(task["result_data"], ensure_ascii=False))
 
 
+def _safe_addstr(stdscr, y: int, x: int, text: str, attr: int = 0) -> None:
+    """Vẽ chuỗi an toàn không bao giờ văng curses.error khi terminal bị thu nhỏ."""
+    try:
+        h, w = stdscr.getmaxyx()
+        if y < 0 or y >= h or x < 0 or x >= w:
+            return
+        max_len = w - x - 1
+        if max_len <= 0:
+            return
+        stdscr.addnstr(y, x, text, max_len, attr)
+    except curses.error:
+        pass
+
+
+def _init_colors() -> dict[str, int]:
+    palette = {"normal": curses.A_NORMAL, "online": curses.A_BOLD, "offline": curses.A_DIM, "warn": curses.A_BOLD, "header": curses.A_BOLD}
+    if curses.has_colors():
+        try:
+            curses.start_color()
+            curses.use_default_colors()
+            curses.init_pair(1, curses.COLOR_GREEN, -1)
+            curses.init_pair(2, curses.COLOR_RED, -1)
+            curses.init_pair(3, curses.COLOR_YELLOW, -1)
+            curses.init_pair(4, curses.COLOR_CYAN, -1)
+            palette["online"] = curses.color_pair(1) | curses.A_BOLD
+            palette["offline"] = curses.color_pair(2)
+            palette["warn"] = curses.color_pair(3) | curses.A_BOLD
+            palette["header"] = curses.color_pair(4) | curses.A_BOLD
+        except curses.error:
+            pass
+    return palette
+
+
 def _curses_select_nodes(nodes: list[dict]) -> list[str]:
-    """Giao diện tích chọn nhiều máy trên terminal bằng mũi tên + Space + Enter."""
+    """Giao diện tích chọn nhiều máy trên terminal bằng ↑/↓ + Tab/Space + a + Enter/?."""
     selected: set[int] = set()
     cursor = 0
+    slash_pending = False
 
     def _draw(stdscr):
-        nonlocal cursor
+        nonlocal cursor, slash_pending
         curses.curs_set(0)
+        colors = _init_colors()
         while True:
             stdscr.erase()
-            h, w = stdscr.getmaxyx()
-            header = "WinOps CLI — Tích chọn máy Windows (↑/↓ di chuyển | Space chọn | a chọn tất cả | Enter xác nhận | q thoát)"
-            stdscr.addnstr(0, 0, header, max(1, w - 1), curses.A_BOLD)
+            header = "WinOps CLI — Tích chọn máy (↑/↓ di chuyển | Tab/Space tích | a hoặc /a tất cả | Enter/? chạy | q thoát)"
+            _safe_addstr(stdscr, 0, 0, header, colors["header"])
             for idx, n in enumerate(nodes):
-                if idx + 2 >= h - 1:
-                    break
                 mark = "[x]" if idx in selected else "[ ]"
                 status = "ONLINE " if n["online"] else "OFFLINE"
                 line = f" {mark} {n['name']:<20} {status}  CPU:{n['cpu_pct']:>5}%  RAM:{n['ram_pct']:>5}%  IP:{n['local_ip'] or 'N/A'}"
-                attr = curses.A_REVERSE if idx == cursor else curses.A_NORMAL
-                stdscr.addnstr(idx + 2, 0, line, max(1, w - 1), attr)
-            stdscr.addnstr(min(len(nodes) + 3, h - 1), 0, f"Đã chọn: {len(selected)}/{len(nodes)} máy", max(1, w - 1))
+                base_attr = colors["online"] if n["online"] else colors["offline"]
+                if n["online"] and (n["cpu_pct"] >= 85 or n["ram_pct"] >= 85):
+                    base_attr = colors["warn"]
+                attr = (base_attr | curses.A_REVERSE) if idx == cursor else base_attr
+                _safe_addstr(stdscr, idx + 2, 0, line, attr)
+            _safe_addstr(stdscr, len(nodes) + 3, 0, f"Đã chọn: {len(selected)}/{len(nodes)} máy")
             stdscr.refresh()
             ch = stdscr.getch()
+            if ch == ord("/"):
+                slash_pending = True
+                continue
             if ch in (ord("q"), 27):
                 return []
             if ch in (curses.KEY_UP, ord("k")):
                 cursor = (cursor - 1) % len(nodes)
             elif ch in (curses.KEY_DOWN, ord("j")):
                 cursor = (cursor + 1) % len(nodes)
-            elif ch == ord(" "):
+            elif ch in (ord(" "), 9):  # Space hoặc Tab
                 if cursor in selected:
                     selected.remove(cursor)
                 else:
@@ -103,10 +142,11 @@ def _curses_select_nodes(nodes: list[dict]) -> list[str]:
                     selected.clear()
                 else:
                     selected.update(range(len(nodes)))
-            elif ch in (10, 13, curses.KEY_ENTER):
+            elif ch in (10, 13, curses.KEY_ENTER, ord("?")):
                 if not selected:
                     selected.add(cursor)
                 return [nodes[i]["name"] for i in sorted(selected)]
+            slash_pending = False
 
     return curses.wrapper(_draw)
 
@@ -135,6 +175,17 @@ def nodes() -> None:
             for n in rows
         ],
     )
+
+
+@app.command()
+def remove(
+    name: str = typer.Argument(..., help="Tên máy Windows cần xóa khỏi danh sách"),
+) -> None:
+    """Xóa một máy Windows cũ khỏi cơ sở dữ liệu."""
+    if store.remove_node(name):
+        console.print(f"[green]Đã xóa máy {escape(name)} khỏi danh sách.[/]")
+    else:
+        fail(ValueError(f"Không tìm thấy máy {name!r}."))
 
 
 @app.command()
@@ -179,9 +230,6 @@ def send(
 
 def _open_rdp_window(target: str, user: str | None = None, *, ask_live: bool = True) -> bool:
     """Lấy IP máy Windows qua Discord (hoặc cache SQLite) và mở thẳng cửa sổ Remmina trên Linux."""
-    import shutil
-    import subprocess
-
     ip = ""
     enabled = True
     if ask_live:
@@ -229,9 +277,54 @@ def _open_rdp_window(target: str, user: str | None = None, *, ask_live: bool = T
     return False
 
 
+def _execute_menu_action(chosen: list[str]) -> bool:
+    """Hiển thị menu hành động và thực thi SONG SONG trên tất cả các máy đã tích chọn. Trả False nếu hủy."""
+    console.print(f"Máy đã tích chọn ({len(chosen)}): [bold cyan]{', '.join(chosen)}[/]\n")
+    table("Chọn hành động điều khiển", ["Số", "Action", "Mô tả"], [[i + 1, a, d] for i, (a, d) in enumerate(ACTIONS_MENU)])
+    raw_pick = typer.prompt(f"Nhập số (1..{len(ACTIONS_MENU)}, hoặc 0 để quay lại)", default="0")
+    if not raw_pick.isdigit() or int(raw_pick) == 0:
+        return False
+    pick = int(raw_pick)
+    if not (1 <= pick <= len(ACTIONS_MENU)):
+        console.print("[red]Lựa chọn không hợp lệ.[/]")
+        return True
+
+    action = ACTIONS_MENU[pick - 1][0]
+    if action == "screen":
+        rdp_user = typer.prompt("Tài khoản đăng nhập Windows (để trống để tự nhập trong Remmina)", default="")
+        for node_name in chosen:
+            _open_rdp_window(node_name, user=rdp_user or None)
+        return True
+
+    params = {}
+    if action in ("service_status", "service_restart"):
+        params["service_name"] = typer.prompt("Tên dịch vụ Windows (vd: Spooler, wuauserv, TermService)")
+    elif action == "process_list":
+        params["top"] = typer.prompt("Số tiến trình muốn xem (1..25)", default=10, type=int)
+
+    allow_mutating = False
+    if protocol.is_mutating(action):
+        if not typer.confirm(f"Xác nhận chạy '{action}' song song trên {len(chosen)} máy ({', '.join(chosen)})?"):
+            console.print("Đã hủy.")
+            return False
+        allow_mutating = True
+
+    with console.status(f"Đang gửi song song [cyan]{action}[/] tới [bold]{len(chosen)}[/] máy ({', '.join(chosen)})..."):
+        tasks = client.dispatch_many_and_wait(
+            caller=caller(),
+            targets=chosen,
+            action=action,
+            params=params,
+            allow_mutating=allow_mutating,
+        )
+    for task in tasks:
+        _print_task_result(task)
+    return True
+
+
 @app.command()
 def ui() -> None:
-    """Mở giao diện CLI tương tác để tích chọn 1 hoặc nhiều máy Windows và điều khiển / xem màn hình."""
+    """Mở giao diện CLI tương tác để tích chọn 1 hoặc nhiều máy Windows và điều khiển song song."""
     rows = store.list_nodes()
     if not rows:
         console.print("[yellow]Chưa có máy Windows nào báo danh trên Discord.[/] Cài trên Windows bằng `winops install-cmd` trước.")
@@ -247,46 +340,7 @@ def ui() -> None:
     if not chosen:
         console.print("Đã thoát.")
         return
-
-    console.print(f"\nMáy đã chọn: [bold cyan]{', '.join(chosen)}[/]")
-    table("Chọn hành động", ["Số", "Action", "Mô tả"], [[i + 1, a, d] for i, (a, d) in enumerate(ACTIONS_MENU)])
-    pick = typer.prompt(f"Nhập số hành động (1..{len(ACTIONS_MENU)})", type=int)
-    if not (1 <= pick <= len(ACTIONS_MENU)):
-        fail(ValueError("Lựa chọn không hợp lệ."))
-    action = ACTIONS_MENU[pick - 1][0]
-
-    if action == "screen":
-        rdp_user = typer.prompt("Tài khoản đăng nhập Windows (để trống để tự nhập trên cửa sổ Remmina)", default="")
-        for node_name in chosen:
-            _open_rdp_window(node_name, user=rdp_user or None)
-        return
-
-    params = {}
-    if action in ("service_status", "service_restart"):
-        params["service_name"] = typer.prompt("Nhập tên dịch vụ Windows (vd: Spooler, wuauserv, TermService)")
-    elif action == "process_list":
-        params["top"] = typer.prompt("Số tiến trình muốn xem (1..25)", default=10, type=int)
-
-    allow_mutating = False
-    if protocol.is_mutating(action):
-        if not typer.confirm(f"Xác nhận chạy '{action}' trên {len(chosen)} máy ({', '.join(chosen)})?"):
-            console.print("Đã hủy.")
-            return
-        allow_mutating = True
-
-    for node_name in chosen:
-        try:
-            with console.status(f"Đang gửi [cyan]{action}[/] → [bold]{node_name}[/]..."):
-                task = client.dispatch_and_wait(
-                    caller=caller(),
-                    target=node_name,
-                    action=action,
-                    params=params,
-                    allow_mutating=allow_mutating,
-                )
-            _print_task_result(task)
-        except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
-            console.print(f"[red]Lỗi trên {escape(node_name)}:[/] {escape(str(exc))}")
+    _execute_menu_action(chosen)
 
 
 @app.command()
@@ -373,7 +427,9 @@ def history(
 
 
 def _start_bot_background() -> dict[str, str]:
-    """Chạy Discord Bot ở background thread, ghi log ra ~/.local/state/winops/bot.log để không vỡ TUI."""
+    """Chạy Discord Bot ở background thread, ghi log xoay vòng ra ~/.local/state/winops/bot.log để không vỡ TUI."""
+    from logging.handlers import RotatingFileHandler
+
     state = {"status": "Đang kết nối Discord...", "error": ""}
     log_path = store.db_path().parent / "bot.log"
     log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -384,7 +440,7 @@ def _start_bot_background() -> dict[str, str]:
             root_logger = logging.getLogger()
             for h in list(root_logger.handlers):
                 root_logger.removeHandler(h)
-            fh = logging.FileHandler(log_path, encoding="utf-8")
+            fh = RotatingFileHandler(log_path, maxBytes=2_000_000, backupCount=2, encoding="utf-8")
             fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
             root_logger.addHandler(fh)
             root_logger.setLevel(logging.INFO)
@@ -409,7 +465,7 @@ def _start_bot_background() -> dict[str, str]:
 
 
 def _run_interactive_dashboard(bot_state: dict[str, str]) -> None:
-    """Giao diện chính của `winops bot`: live danh sách máy với ô tích bên trái + điều khiển nhiều máy."""
+    """Giao diện chính của `winops bot`: live danh sách máy màu sắc với ô tích bên trái + điều khiển song song."""
     selected_names: set[str] = set()
     cursor = 0
 
@@ -417,7 +473,10 @@ def _run_interactive_dashboard(bot_state: dict[str, str]) -> None:
         def _pick_screen(stdscr):
             nonlocal cursor
             curses.curs_set(0)
-            stdscr.timeout(1000)  # Tự làm mới danh sách máy mỗi 1 giây
+            stdscr.timeout(1000)
+            colors = _init_colors()
+            confirm_delete: str | None = None
+
             while True:
                 rows = store.list_nodes()
                 names_now = {n["name"] for n in rows}
@@ -426,46 +485,66 @@ def _run_interactive_dashboard(bot_state: dict[str, str]) -> None:
                     cursor = max(0, min(cursor, len(rows) - 1))
                 else:
                     cursor = 0
+                    confirm_delete = None
 
                 stdscr.erase()
                 h, w = stdscr.getmaxyx()
-                bot_line = f" WinOps Bot: {bot_state['status']} | Máy đã kết nối: {len(rows)} | Đã tích: {len(selected_names)}"
-                stdscr.addnstr(0, 0, bot_line, max(1, w - 1), curses.A_BOLD)
+                online_count = sum(1 for n in rows if n["online"])
+                bot_line = (
+                    f" WinOps Bot: {bot_state['status']} | Máy: {online_count}/{len(rows)} online | Đã tích: {len(selected_names)}"
+                )
+                _safe_addstr(stdscr, 0, 0, bot_line, colors["header"])
+
                 if bot_state["error"]:
-                    stdscr.addnstr(1, 0, f" Lỗi Bot: {bot_state['error']}", max(1, w - 1))
+                    _safe_addstr(stdscr, 1, 0, f" Lỗi Bot: {bot_state['error']}", colors["offline"])
+                elif confirm_delete:
+                    _safe_addstr(
+                        stdscr,
+                        1,
+                        0,
+                        f" Xóa máy '{confirm_delete}' khỏi danh sách? Bấm [y] xác nhận hoặc phím khác để hủy.",
+                        colors["warn"],
+                    )
                 else:
-                    help_line = " [↑/↓] Di chuyển  [Space] Tích/Bỏ tích  [a] Chọn tất cả  [Enter] Điều khiển  [i] Lệnh cài Win  [q] Thoát"
-                    stdscr.addnstr(1, 0, help_line, max(1, w - 1))
-                stdscr.addnstr(2, 0, "-" * max(1, min(w - 1, 110)), max(1, w - 1))
+                    help_line = " [↑/↓] Di chuyển  [Tab/Space] Tích  [a hoặc /a] Tất cả  [Enter/?] Menu lệnh  [x] Xóa máy  [i] Lệnh cài  [q] Thoát"
+                    _safe_addstr(stdscr, 1, 0, help_line)
+                _safe_addstr(stdscr, 2, 0, "─" * max(1, min(w - 1, 115)))
 
                 if not rows:
-                    stdscr.addnstr(4, 2, "Chưa có máy Windows nào gọi về Discord.", max(1, w - 3))
-                    stdscr.addnstr(5, 2, "Bấm phím [i] để xem lệnh 1 dòng cài trên Windows — cài xong máy sẽ tự hiện ở đây!", max(1, w - 3))
+                    _safe_addstr(stdscr, 4, 2, "Chưa có máy Windows nào gọi về Discord.")
+                    _safe_addstr(stdscr, 5, 2, "Bấm phím [i] để xem lệnh 1 dòng cài trên Windows — cài xong máy sẽ tự hiện ở đây!")
                 else:
-                    for idx, n in enumerate(rows):
-                        y = idx + 3
-                        if y >= h - 2:
-                            break
+                    visible_slots = max(1, h - 5)
+                    start = max(0, min(cursor - visible_slots // 2, max(0, len(rows) - visible_slots)))
+                    for offset, n in enumerate(rows[start : start + visible_slots]):
+                        idx = start + offset
+                        y = offset + 3
                         mark = "[x]" if n["name"] in selected_names else "[ ]"
                         st = "ONLINE " if n["online"] else "OFFLINE"
                         rdp_flag = "RDP:ON " if n["rdp_enabled"] else "RDP:OFF"
                         line = (
-                            f" {mark} {n['name']:<20} {st}  CPU:{n['cpu_pct']:>5}%  "
-                            f"RAM:{n['ram_pct']:>5}%  {rdp_flag}  IP:{n['local_ip'] or 'N/A'}"
+                            f" {mark} {n['name']:<20} {st}  CPU:{n['cpu_pct']:>5.1f}%  "
+                            f"RAM:{n['ram_pct']:>5.1f}%  Disk:{n['disk_used_pct']:>5.1f}%  {rdp_flag}  IP:{n['local_ip'] or 'N/A'}"
                         )
-                        attr = curses.A_REVERSE if idx == cursor else curses.A_NORMAL
-                        stdscr.addnstr(y, 0, line, max(1, w - 1), attr)
+                        base_attr = colors["online"] if n["online"] else colors["offline"]
+                        if n["online"] and (n["cpu_pct"] >= 85 or n["ram_pct"] >= 85 or n["disk_used_pct"] >= 90):
+                            base_attr = colors["warn"]
+                        attr = (base_attr | curses.A_REVERSE) if idx == cursor else base_attr
+                        _safe_addstr(stdscr, y, 0, line, attr)
 
-                stdscr.addnstr(
-                    h - 1,
-                    0,
-                    f" Log bot: {store.db_path().parent / 'bot.log'}",
-                    max(1, w - 1),
-                )
+                _safe_addstr(stdscr, h - 1, 0, f" Log bot: {store.db_path().parent / 'bot.log'}")
                 stdscr.refresh()
 
                 ch = stdscr.getch()
                 if ch == -1:
+                    continue
+                if confirm_delete:
+                    if ch in (ord("y"), ord("Y")):
+                        store.remove_node(confirm_delete)
+                        selected_names.discard(confirm_delete)
+                    confirm_delete = None
+                    continue
+                if ch == ord("/"):
                     continue
                 if ch in (ord("q"), 27):
                     return ("quit", [])
@@ -477,7 +556,7 @@ def _run_interactive_dashboard(bot_state: dict[str, str]) -> None:
                     cursor = (cursor - 1) % len(rows)
                 elif ch in (curses.KEY_DOWN, ord("j")):
                     cursor = (cursor + 1) % len(rows)
-                elif ch == ord(" "):
+                elif ch in (ord(" "), 9):  # Space hoặc Tab
                     name = rows[cursor]["name"]
                     if name in selected_names:
                         selected_names.remove(name)
@@ -488,7 +567,9 @@ def _run_interactive_dashboard(bot_state: dict[str, str]) -> None:
                         selected_names.clear()
                     else:
                         selected_names.update(names_now)
-                elif ch in (10, 13, curses.KEY_ENTER):
+                elif ch == ord("x"):
+                    confirm_delete = rows[cursor]["name"]
+                elif ch in (10, 13, curses.KEY_ENTER, ord("?")):
                     chosen = [n["name"] for n in rows if n["name"] in selected_names]
                     if not chosen:
                         chosen = [rows[cursor]["name"]]
@@ -513,59 +594,16 @@ def _run_interactive_dashboard(bot_state: dict[str, str]) -> None:
             typer.prompt("\nBấm Enter để quay lại danh sách máy", default="", show_default=False)
             continue
 
-        # Thực thi lệnh trên các máy đã tích chọn
         console.clear()
-        console.print(f"Máy đã tích chọn ({len(chosen)}): [bold cyan]{', '.join(chosen)}[/]\n")
-        table("Chọn hành động điều khiển", ["Số", "Action", "Mô tả"], [[i + 1, a, d] for i, (a, d) in enumerate(ACTIONS_MENU)])
-        raw_pick = typer.prompt(f"Nhập số (1..{len(ACTIONS_MENU)}, hoặc 0 để quay lại)", default="0")
-        if not raw_pick.isdigit() or int(raw_pick) == 0:
-            continue
-        pick = int(raw_pick)
-        if not (1 <= pick <= len(ACTIONS_MENU)):
-            console.print("[red]Lựa chọn không hợp lệ.[/]")
-            typer.prompt("Bấm Enter để quay lại", default="", show_default=False)
-            continue
-
-        action = ACTIONS_MENU[pick - 1][0]
-        if action == "screen":
-            rdp_user = typer.prompt("Tài khoản đăng nhập Windows (để trống để tự nhập trong Remmina)", default="")
-            for node_name in chosen:
-                _open_rdp_window(node_name, user=rdp_user or None)
-        else:
-            params = {}
-            if action in ("service_status", "service_restart"):
-                params["service_name"] = typer.prompt("Tên dịch vụ Windows (vd: Spooler, wuauserv, TermService)")
-            elif action == "process_list":
-                params["top"] = typer.prompt("Số tiến trình muốn xem (1..25)", default=10, type=int)
-
-            allow_mutating = False
-            if protocol.is_mutating(action):
-                if not typer.confirm(f"Xác nhận chạy '{action}' trên {len(chosen)} máy ({', '.join(chosen)})?"):
-                    continue
-                allow_mutating = True
-
-            for node_name in chosen:
-                try:
-                    with console.status(f"Đang gửi [cyan]{action}[/] → [bold]{node_name}[/]..."):
-                        task = client.dispatch_and_wait(
-                            caller=caller(),
-                            target=node_name,
-                            action=action,
-                            params=params,
-                            allow_mutating=allow_mutating,
-                        )
-                    _print_task_result(task)
-                except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
-                    console.print(f"[red]Lỗi trên {escape(node_name)}:[/] {escape(str(exc))}")
-
-        typer.prompt("\nBấm Enter để quay lại danh sách máy", default="", show_default=False)
+        if _execute_menu_action(chosen):
+            typer.prompt("\nBấm Enter để quay lại danh sách máy", default="", show_default=False)
 
 
 @app.command()
 def bot(
     headless: bool = typer.Option(False, "--headless", help="Chỉ chạy bot ngầm không mở giao diện (dùng cho systemd)"),
 ) -> None:
-    """Chạy Discord Bot kèm giao diện tích chọn & điều khiển nhiều máy Windows ngay trên terminal."""
+    """Chạy Discord Bot kèm giao diện tích chọn & điều khiển song song nhiều máy Windows."""
     client.load_dotenv_if_present()
     if headless or not (sys.stdin.isatty() and sys.stdout.isatty()):
         discord_bot.main()

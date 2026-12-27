@@ -1,10 +1,11 @@
-"""Lưu trữ SQLite dùng chung cho Discord Bot, MCP Server và CLI: bảng `nodes` (tự động đăng ký) và `tasks`."""
+"""Lưu trữ SQLite dùng chung cho Discord Bot, MCP Server và CLI (WAL mode, hỗ trợ đa tiến trình)."""
 
 from __future__ import annotations
 
 import json
 import os
 import sqlite3
+import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 ONLINE_TTL_SECONDS = 180  # Quá 3 phút không có heartbeat -> coi là offline
+MAX_TASK_HISTORY = 2000
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes (
@@ -47,7 +49,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     error          TEXT
 );
 CREATE INDEX IF NOT EXISTS tasks_created ON tasks(created_utc DESC);
+CREATE INDEX IF NOT EXISTS tasks_status ON tasks(status, created_utc DESC);
 """
+
+_INIT_LOCK = threading.Lock()
+_INITIALIZED_PATHS: set[Path] = set()
 
 
 def utcnow() -> str:
@@ -56,18 +62,36 @@ def utcnow() -> str:
 
 def db_path() -> Path:
     default = Path.home() / ".local/state/winops/winops.db"
-    return Path(os.environ.get("WINOPS_DB") or default)
+    return Path(os.environ.get("WINOPS_DB") or default).resolve()
+
+
+def _ensure_initialized(path: Path) -> None:
+    if path in _INITIALIZED_PATHS and path.exists():
+        return
+    with _INIT_LOCK:
+        if path in _INITIALIZED_PATHS and path.exists():
+            return
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.touch(mode=0o600, exist_ok=True)
+        conn = sqlite3.connect(path, timeout=30)
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA busy_timeout=15000;")
+            conn.executescript(SCHEMA)
+        finally:
+            conn.close()
+        _INITIALIZED_PATHS.add(path)
 
 
 @contextmanager
 def connect():
     path = db_path()
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    path.touch(mode=0o600, exist_ok=True)
+    _ensure_initialized(path)
     conn = sqlite3.connect(path, timeout=30)
     conn.row_factory = sqlite3.Row
     try:
-        conn.executescript(SCHEMA)
+        conn.execute("PRAGMA busy_timeout=15000;")
         with conn:
             yield conn
     finally:
@@ -82,7 +106,10 @@ def upsert_node(payload: dict[str, Any]) -> dict[str, Any]:
     now = utcnow()
     meta_json = json.dumps(payload, ensure_ascii=False)
     with connect() as conn:
-        existing = conn.execute("SELECT first_seen_utc FROM nodes WHERE name=?", (name,)).fetchone()
+        existing = conn.execute(
+            "SELECT name, first_seen_utc FROM nodes WHERE lower(name)=lower(?)", (name,)
+        ).fetchone()
+        canonical_name = existing["name"] if existing else name
         first_seen = existing["first_seen_utc"] if existing else now
         is_new = existing is None
         conn.execute(
@@ -108,7 +135,7 @@ def upsert_node(payload: dict[str, Any]) -> dict[str, Any]:
                 meta=excluded.meta
             """,
             (
-                name,
+                canonical_name,
                 str(payload.get("os", "")),
                 str(payload.get("ip", "")),
                 float(payload.get("cpu_pct", 0) or 0),
@@ -125,10 +152,16 @@ def upsert_node(payload: dict[str, Any]) -> dict[str, Any]:
                 meta_json,
             ),
         )
-    node = get_node(name)
+    node = get_node(canonical_name)
     assert node is not None
     node["is_new"] = is_new
     return node
+
+
+def remove_node(name: str) -> bool:
+    """Xóa một máy Windows khỏi danh sách quản lý."""
+    with connect() as conn:
+        return conn.execute("DELETE FROM nodes WHERE lower(name)=lower(?)", (name.strip(),)).rowcount > 0
 
 
 def _hydrate_node(row: sqlite3.Row) -> dict[str, Any]:
@@ -176,6 +209,15 @@ def create_task(
             """,
             (task_id, now, caller, target, action, json.dumps(params or {}, ensure_ascii=False), status),
         )
+        # Tự động dọn bớt lịch sử quá cũ để DB luôn gọn nhẹ
+        conn.execute(
+            """
+            DELETE FROM tasks WHERE rowid NOT IN (
+                SELECT rowid FROM tasks ORDER BY created_utc DESC, rowid DESC LIMIT ?
+            )
+            """,
+            (MAX_TASK_HISTORY,),
+        )
     task = get_task(task_id)
     assert task is not None
     return task
@@ -198,8 +240,46 @@ def complete_task(
     data: Any = None,
     error: str | None = None,
 ) -> bool:
-    status = "done" if ok else "failed"
+    """Ghi kết quả trả về từ máy Windows; nếu target='all', tự động gộp kết quả của nhiều máy."""
     with connect() as conn:
+        row = conn.execute(
+            "SELECT target, ok, result_node, result_data FROM tasks WHERE task_id=?", (task_id,)
+        ).fetchone()
+        if row is None:
+            return False
+
+        if str(row["target"]).lower() == "all":
+            existing_map: dict[str, Any] = {}
+            if row["result_data"]:
+                try:
+                    parsed = json.loads(row["result_data"])
+                    if isinstance(parsed, dict):
+                        existing_map = parsed
+                except ValueError:
+                    existing_map = {}
+            existing_map[node] = {"ok": ok, "data": data, "error": error}
+            all_ok = all(bool(v.get("ok")) for v in existing_map.values())
+            nodes_joined = ", ".join(sorted(existing_map))
+            status = "done" if all_ok else "partial_failed"
+            cur = conn.execute(
+                """
+                UPDATE tasks
+                SET finished_utc=?, status=?, ok=?, result_node=?, result_data=?, error=?
+                WHERE task_id=?
+                """,
+                (
+                    utcnow(),
+                    status,
+                    1 if all_ok else 0,
+                    nodes_joined,
+                    json.dumps(existing_map, ensure_ascii=False),
+                    None if all_ok else "Một số máy báo lỗi",
+                    task_id,
+                ),
+            )
+            return cur.rowcount == 1
+
+        status = "done" if ok else "failed"
         cur = conn.execute(
             """
             UPDATE tasks
@@ -219,16 +299,18 @@ def complete_task(
         return cur.rowcount == 1
 
 
-def get_task(task_id: str) -> dict[str, Any] | None:
-    with connect() as conn:
-        row = conn.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
-    if row is None:
-        return None
+def _hydrate_task(row: sqlite3.Row) -> dict[str, Any]:
     item = dict(row)
     item["params"] = json.loads(item["params"] or "{}")
     item["result_data"] = json.loads(item["result_data"]) if item["result_data"] else None
     item["ok"] = None if item["ok"] is None else bool(item["ok"])
     return item
+
+
+def get_task(task_id: str) -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute("SELECT * FROM tasks WHERE task_id=?", (task_id,)).fetchone()
+    return _hydrate_task(row) if row else None
 
 
 def list_tasks(limit: int = 20, *, status: str | None = None) -> list[dict[str, Any]]:
@@ -241,14 +323,7 @@ def list_tasks(limit: int = 20, *, status: str | None = None) -> list[dict[str, 
     args.append(limit)
     with connect() as conn:
         rows = conn.execute(sql, args).fetchall()
-    out = []
-    for row in rows:
-        item = dict(row)
-        item["params"] = json.loads(item["params"] or "{}")
-        item["result_data"] = json.loads(item["result_data"]) if item["result_data"] else None
-        item["ok"] = None if item["ok"] is None else bool(item["ok"])
-        out.append(item)
-    return out
+    return [_hydrate_task(r) for r in rows]
 
 
 def is_approval_expired(task: dict[str, Any], ttl_minutes: int = 30) -> bool:
