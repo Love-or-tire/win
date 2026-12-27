@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "winops"
-version = "0.2.0"
-description = "Quản trị và giám sát máy Windows từ Linux & AI (MCP) hoàn toàn qua Discord"
+version = "0.3.0"
+description = "Điều khiển từ xa máy Windows (Remote Shell, MCP & Computer Use) từ Linux qua Discord"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [

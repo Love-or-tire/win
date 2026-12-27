@@ -50,7 +50,7 @@ def windows_install_command(
     bot_token: str,
     channel_id: str | int,
     slug: str | None = None,
-    poll_seconds: int = 5,
+    poll_seconds: int = 3,
     heartbeat_seconds: int = 60,
     node_name: str | None = None,
     enable_rdp: bool = False,
@@ -63,8 +63,8 @@ def windows_install_command(
     chan = str(channel_id).strip()
     if not chan.isdigit():
         raise ValueError(f"channel_id phải là số nguyên dương: {channel_id!r}")
-    if not (3 <= poll_seconds <= 300):
-        raise ValueError("poll_seconds phải trong khoảng 3..300.")
+    if not (2 <= poll_seconds <= 300):
+        raise ValueError("poll_seconds phải trong khoảng 2..300.")
     if not (15 <= heartbeat_seconds <= 3600):
         raise ValueError("heartbeat_seconds phải trong khoảng 15..3600.")
     if node_name is not None:
@@ -76,7 +76,7 @@ def windows_install_command(
     extra = ""
     if enable_rdp:
         extra += " -rdp"
-    if poll_seconds != 5:
+    if poll_seconds != 3:
         extra += f" -PollSeconds {poll_seconds}"
     if heartbeat_seconds != 60:
         extra += f" -HeartbeatSeconds {heartbeat_seconds}"

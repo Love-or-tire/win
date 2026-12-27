@@ -1,4 +1,4 @@
-"""Discord Bot `winops-discord`: tự động đăng ký máy Windows, autocomplete tên máy, cảnh báo offline và duyệt lệnh AI."""
+"""Discord Bot `winops-discord`: tự động đăng ký máy Windows, autocomplete tên máy, cảnh báo offline & chạy remote shell."""
 
 from __future__ import annotations
 
@@ -117,14 +117,14 @@ def create_bot(cfg: BotConfig):
         from discord import app_commands
         from discord.ext import tasks
     except ImportError as exc:
-        raise RuntimeError("Chưa cài discord.py. Hãy chạy: pip install -e '.[discord]'") from exc
+        raise RuntimeError("Chưa cài discord.py. Hãy chạy: ./install.sh") from exc
 
     def _task_embed(task: dict[str, Any]) -> discord.Embed:
         status = task["status"]
         color = (
             0x2ECC71
             if status == "done"
-            else (0xF1C40F if status in ("queued", "sent", "pending_approval", "partial_failed") else 0xE74C3C)
+            else (0xF1C40F if status in ("queued", "sent", "partial_failed") else 0xE74C3C)
         )
         embed = discord.Embed(
             title=f"{task['action']} · {task['target']} · {status}",
@@ -143,22 +143,41 @@ def create_bot(cfg: BotConfig):
         if task.get("error"):
             embed.add_field(name="Lỗi", value=f"```{str(task['error'])[:EMBED_LIMIT]}```", inline=False)
         if task.get("result_data") is not None:
-            embed.add_field(
-                name="Kết quả",
-                value=f"```json\n{format_result_text(task['result_data'])}\n```",
-                inline=False,
-            )
+            res = task["result_data"]
+            if task["action"] == "shell" and isinstance(res, dict) and "exit_code" in res:
+                meta_parts = [f"exit=`{res.get('exit_code')}`"]
+                if res.get("shell"):
+                    meta_parts.append(f"shell=`{res['shell']}`")
+                if res.get("interactive"):
+                    meta_parts.append(f"desktop=`{res.get('user', 'GUI')}`")
+                if res.get("timed_out"):
+                    meta_parts.append("⏱️ TIMEOUT")
+                if res.get("truncated"):
+                    meta_parts.append("✂️ TRUNCATED")
+                embed.add_field(name="Trạng thái lệnh", value=" · ".join(meta_parts), inline=False)
+                stdout = str(res.get("stdout") or "").strip()
+                stderr = str(res.get("stderr") or "").strip()
+                if stdout:
+                    embed.add_field(name="stdout", value=f"```\n{stdout[:EMBED_LIMIT]}\n```", inline=False)
+                if stderr:
+                    embed.add_field(name="stderr", value=f"```\n{stderr[:EMBED_LIMIT]}\n```", inline=False)
+                if not stdout and not stderr:
+                    embed.add_field(name="Kết quả", value="(không có output)", inline=False)
+            else:
+                embed.add_field(
+                    name="Kết quả",
+                    value=f"```json\n{format_result_text(res)}\n```",
+                    inline=False,
+                )
         embed.set_footer(text=f"WinOps · {task['created_utc']}")
         return embed
 
     class WinOpsClient(discord.Client):
         def __init__(self) -> None:
-            intents = discord.Intents.default()
-            super().__init__(intents=intents)
+            super().__init__(intents=discord.Intents.default())
             self.tree = app_commands.CommandTree(self)
             self._waiters: dict[str, asyncio.Future] = {}
             self._cmd_messages: dict[str, discord.Message] = {}
-            self._posted_approvals: set[str] = set()
             self._known_online: dict[str, bool] = {}
 
         async def setup_hook(self) -> None:
@@ -170,14 +189,11 @@ def create_bot(cfg: BotConfig):
             else:
                 await self.tree.sync()
                 logger.info("Đã sync slash commands toàn cục")
-            self.poll_mcp_approvals.start()
             self.monitor_node_health.start()
 
         async def get_control_channel(self):
             ch = self.get_channel(cfg.channel_id)
-            if ch is None:
-                ch = await self.fetch_channel(cfg.channel_id)
-            return ch
+            return ch if ch is not None else await self.fetch_channel(cfg.channel_id)
 
         async def _safe_delete(self, msg: discord.Message | None) -> None:
             if not cfg.clean_messages or msg is None:
@@ -194,26 +210,19 @@ def create_bot(cfg: BotConfig):
             target: str,
             action: str,
             params: dict[str, Any] | None = None,
-            existing_task_id: str | None = None,
             timeout: int = DEFAULT_CMD_TIMEOUT,
         ) -> dict[str, Any]:
             clean_target, clean_action, clean_params = protocol.validate_command(target, action, params)
-            if existing_task_id is None:
-                task = await asyncio.to_thread(
-                    store.create_task,
-                    caller=caller,
-                    target=clean_target,
-                    action=clean_action,
-                    params=clean_params,
-                    status="sent",
-                )
-            else:
-                task = await asyncio.to_thread(store.get_task, existing_task_id)
-                if task is None:
-                    raise ValueError(f"Không có task {existing_task_id}")
+            task = await asyncio.to_thread(
+                store.create_task,
+                caller=caller,
+                target=clean_target,
+                action=clean_action,
+                params=clean_params,
+                status="sent",
+            )
             task_id = task["task_id"]
-            loop = asyncio.get_running_loop()
-            fut: asyncio.Future = loop.create_future()
+            fut: asyncio.Future = asyncio.get_running_loop().create_future()
             self._waiters[task_id] = fut
 
             channel = await self.get_control_channel()
@@ -233,8 +242,7 @@ def create_bot(cfg: BotConfig):
                 return (await asyncio.to_thread(store.get_task, task_id)) or task
             finally:
                 self._waiters.pop(task_id, None)
-                old_cmd = self._cmd_messages.pop(task_id, None)
-                await self._safe_delete(old_cmd)
+                await self._safe_delete(self._cmd_messages.pop(task_id, None))
 
         async def on_message(self, message: discord.Message) -> None:
             if message.channel.id != cfg.channel_id:
@@ -269,7 +277,6 @@ def create_bot(cfg: BotConfig):
                 task_obj = event["task"]
                 if fut is not None and not fut.done():
                     if task_obj and str(task_obj.get("target", "")).lower() == "all":
-                        # Đợi đủ các máy online hoặc timeout nếu là lệnh broadcast 'all'
                         online_cnt = len([n for n in await asyncio.to_thread(store.list_nodes) if n["online"]])
                         got_cnt = len(task_obj.get("result_data") or {}) if isinstance(task_obj.get("result_data"), dict) else 0
                         if online_cnt > 0 and got_cnt >= online_cnt:
@@ -277,28 +284,6 @@ def create_bot(cfg: BotConfig):
                     else:
                         fut.set_result(task_obj)
                 await self._safe_delete(message)
-
-        @tasks.loop(seconds=3)
-        async def poll_mcp_approvals(self) -> None:
-            pending = await asyncio.to_thread(store.list_tasks, 10, status="pending_approval")
-            for task in pending:
-                tid = task["task_id"]
-                if tid in self._posted_approvals:
-                    continue
-                self._posted_approvals.add(tid)
-                if len(self._posted_approvals) > 500:
-                    self._posted_approvals.clear()
-                    self._posted_approvals.add(tid)
-                try:
-                    channel = await self.get_control_channel()
-                    view = ApprovalView(tid)
-                    await channel.send(
-                        content=f"⚠️ Yêu cầu mới cần xác nhận từ `{task['caller']}` (`{tid}`):",
-                        embed=_task_embed(task),
-                        view=view,
-                    )
-                except Exception as exc:
-                    logger.warning("Không gửi được yêu cầu duyệt %s: %s", tid, exc)
 
         @tasks.loop(seconds=60)
         async def monitor_node_health(self) -> None:
@@ -335,15 +320,11 @@ def create_bot(cfg: BotConfig):
                 except Exception as exc:
                     logger.warning("Không gửi được cảnh báo trạng thái %s: %s", name, exc)
 
-        @poll_mcp_approvals.before_loop
-        async def before_poll(self) -> None:
-            await self.wait_until_ready()
-
         @monitor_node_health.before_loop
         async def before_monitor(self) -> None:
             await self.wait_until_ready()
 
-    client = WinOpsClient()
+    bot = WinOpsClient()
 
     async def _node_autocomplete(
         interaction: discord.Interaction, current: str
@@ -365,62 +346,35 @@ def create_bot(cfg: BotConfig):
                 break
         return choices
 
-    class ApprovalView(discord.ui.View):
-        def __init__(self, task_id: str) -> None:
-            super().__init__(timeout=1800)
-            self.task_id = task_id
-
-        async def _check_admin(self, interaction: discord.Interaction) -> bool:
-            if not is_authorized(interaction.user.id, interaction.channel_id, cfg):
-                await interaction.response.send_message(
-                    "⛔ Chỉ quản trị viên mới được duyệt yêu cầu này.", ephemeral=True
-                )
-                return False
-            return True
-
-        @discord.ui.button(label="Xác nhận chạy", style=discord.ButtonStyle.success)
-        async def confirm_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-            if not await self._check_admin(interaction):
-                return
-            task = await asyncio.to_thread(store.get_task, self.task_id)
-            if task is None or task["status"] != "pending_approval":
-                await interaction.response.send_message("Yêu cầu này đã được xử lý hoặc không còn tồn tại.", ephemeral=True)
-                return
-            if store.is_approval_expired(task):
-                await asyncio.to_thread(store.set_task_status, self.task_id, "expired", expected="pending_approval")
-                await interaction.response.send_message("Yêu cầu này đã quá hạn 30 phút.", ephemeral=True)
-                return
-            if not await asyncio.to_thread(store.set_task_status, self.task_id, "sent", expected="pending_approval"):
-                await interaction.response.send_message("Yêu cầu vừa được xử lý ở nơi khác.", ephemeral=True)
-                return
-            for child in self.children:
-                child.disabled = True
-            await interaction.response.edit_message(content=f"⏳ Đang gửi lệnh `{self.task_id}` xuống máy Windows...", view=self)
-            done_task = await client.dispatch_command(
-                caller=f"discord:{interaction.user.id}",
-                target=task["target"],
-                action=task["action"],
-                params=task["params"],
-                existing_task_id=self.task_id,
-            )
-            await interaction.followup.send(embed=_task_embed(done_task))
-
-        @discord.ui.button(label="Hủy bỏ", style=discord.ButtonStyle.danger)
-        async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-            if not await self._check_admin(interaction):
-                return
-            for child in self.children:
-                child.disabled = True
-            await asyncio.to_thread(store.set_task_status, self.task_id, "declined", expected="pending_approval")
-            await interaction.response.edit_message(content=f"🛑 Đã từ chối yêu cầu `{self.task_id}`.", view=self)
-
     async def _guard(interaction: discord.Interaction) -> bool:
         if not is_authorized(interaction.user.id, interaction.channel_id, cfg):
             await interaction.response.send_message("⛔ Bạn không có quyền sử dụng bot WinOps.", ephemeral=True)
             return False
         return True
 
-    @client.tree.command(name="nodes", description="Liệt kê tất cả máy Windows đã tự đăng ký trên Discord")
+    async def _run_action(
+        interaction: discord.Interaction,
+        target: str,
+        action: str,
+        params: dict[str, Any] | None = None,
+        timeout: int = DEFAULT_CMD_TIMEOUT,
+    ):
+        if not await _guard(interaction):
+            return
+        await interaction.response.defer()
+        try:
+            task = await bot.dispatch_command(
+                caller=f"discord:{interaction.user.id}",
+                target=target,
+                action=action,
+                params=params,
+                timeout=timeout,
+            )
+            await interaction.followup.send(embed=_task_embed(task))
+        except (protocol.ProtocolError, ValueError) as exc:
+            await interaction.followup.send(f"❌ Lỗi: {exc}")
+
+    @bot.tree.command(name="nodes", description="Liệt kê tất cả máy Windows đã tự đăng ký trên Discord")
     async def cmd_nodes(interaction: discord.Interaction):
         if not await _guard(interaction):
             return
@@ -440,56 +394,68 @@ def create_bot(cfg: BotConfig):
             embed.add_field(name=n["name"], value=val, inline=False)
         await interaction.followup.send(embed=embed)
 
-    async def _run_readonly(interaction: discord.Interaction, target: str, action: str, params: dict[str, Any] | None = None):
-        if not await _guard(interaction):
-            return
-        await interaction.response.defer()
-        try:
-            task = await client.dispatch_command(
-                caller=f"discord:{interaction.user.id}",
-                target=target,
-                action=action,
-                params=params,
-            )
-            await interaction.followup.send(embed=_task_embed(task))
-        except (protocol.ProtocolError, ValueError) as exc:
-            await interaction.followup.send(f"❌ Lỗi: {exc}")
+    @bot.tree.command(name="shell", description="Chạy bất kỳ lệnh PowerShell/CMD hoặc mở app GUI trên màn hình Windows")
+    @app_commands.describe(
+        target="Chọn máy Windows (hoặc all)",
+        command="Lệnh cần chạy (vd: whoami, google-chrome https://google.com)",
+        shell="Loại shell (mặc định powershell)",
+        cwd="Thư mục làm việc (tùy chọn, vd: C:\\Users)",
+        timeout="Thời gian tối đa (giây, 1..300, mặc định 30)",
+        interactive="Bật True để ép mở cửa sổ GUI trên màn hình Desktop của user",
+    )
+    @app_commands.autocomplete(target=_node_autocomplete)
+    async def cmd_shell(
+        interaction: discord.Interaction,
+        target: str,
+        command: str,
+        shell: Literal["powershell", "cmd"] = "powershell",
+        cwd: str | None = None,
+        timeout: int = 30,
+        interactive: bool = False,
+    ):
+        clamped = max(1, min(timeout, protocol.MAX_SHELL_TIMEOUT))
+        params: dict[str, Any] = {"command": command, "shell": shell, "timeout": clamped}
+        if cwd:
+            params["cwd"] = cwd
+        if interactive:
+            params["interactive"] = True
+        await _run_action(interaction, target, "shell", params, timeout=min(clamped + 15, 315))
 
-    @client.tree.command(name="ping", description="Kiểm tra máy Windows có đang phản hồi qua Discord hay không")
+    @bot.tree.command(name="ping", description="Kiểm tra máy Windows có đang phản hồi qua Discord hay không")
     @app_commands.describe(target="Chọn máy Windows (hoặc all)")
     @app_commands.autocomplete(target=_node_autocomplete)
     async def cmd_ping(interaction: discord.Interaction, target: str):
-        await _run_readonly(interaction, target, "ping")
+        await _run_action(interaction, target, "ping")
 
-    @client.tree.command(name="health", description="Đo tức thì CPU, RAM, ổ đĩa, uptime và trạng thái dịch vụ")
+    @bot.tree.command(name="health", description="Đo tức thì CPU, RAM, ổ đĩa, uptime và trạng thái RDP")
     @app_commands.describe(target="Chọn máy Windows (hoặc all)")
     @app_commands.autocomplete(target=_node_autocomplete)
     async def cmd_health(interaction: discord.Interaction, target: str):
-        await _run_readonly(interaction, target, "health_check")
+        await _run_action(interaction, target, "health_check")
 
-    @client.tree.command(name="sysinfo", description="Xem thông tin OS, phần cứng, IP và người dùng đang đăng nhập")
+    @bot.tree.command(name="sysinfo", description="Xem thông tin OS, phần cứng, IP và người dùng đang đăng nhập")
     @app_commands.describe(target="Chọn máy Windows")
     @app_commands.autocomplete(target=_node_autocomplete)
     async def cmd_sysinfo(interaction: discord.Interaction, target: str):
-        await _run_readonly(interaction, target, "system_info")
+        await _run_action(interaction, target, "system_info")
 
-    @client.tree.command(name="processes", description="Xem top tiến trình đang chiếm CPU/RAM nhiều nhất")
+    @bot.tree.command(name="processes", description="Xem top tiến trình đang chiếm CPU/RAM nhiều nhất")
     @app_commands.describe(target="Chọn máy Windows", top="Số tiến trình hiển thị (1..25)")
     @app_commands.autocomplete(target=_node_autocomplete)
     async def cmd_processes(interaction: discord.Interaction, target: str, top: int = 10):
-        await _run_readonly(interaction, target, "process_list", {"top": top})
+        await _run_action(interaction, target, "process_list", {"top": top})
 
-    @client.tree.command(name="rdp", description="Kiểm tra trạng thái Remote Desktop (Computer Use) trên máy Windows")
+    @bot.tree.command(name="rdp", description="Kiểm tra trạng thái Remote Desktop (Computer Use) trên máy Windows")
     @app_commands.describe(target="Chọn máy Windows")
     @app_commands.autocomplete(target=_node_autocomplete)
     async def cmd_rdp(interaction: discord.Interaction, target: str):
-        await _run_readonly(interaction, target, "rdp_info")
+        await _run_action(interaction, target, "rdp_info")
 
-    @client.tree.command(name="service", description="Xem trạng thái hoặc khởi động lại dịch vụ Windows (trong allowlist)")
+    @bot.tree.command(name="service", description="Xem trạng thái hoặc khởi động lại dịch vụ Windows")
     @app_commands.describe(
         target="Chọn máy Windows",
         name="Tên dịch vụ Windows (vd: Spooler, wuauserv, TermService)",
-        action="status (chỉ xem) hoặc restart (cần bấm xác nhận)",
+        action="status (xem trạng thái) hoặc restart (khởi động lại)",
     )
     @app_commands.autocomplete(target=_node_autocomplete)
     async def cmd_service(
@@ -498,34 +464,10 @@ def create_bot(cfg: BotConfig):
         name: str,
         action: Literal["status", "restart"] = "status",
     ):
-        if action == "status":
-            await _run_readonly(interaction, target, "service_status", {"service_name": name})
-            return
-        if not await _guard(interaction):
-            return
-        await interaction.response.defer()
-        try:
-            clean_target, clean_action, clean_params = protocol.validate_command(
-                target, "service_restart", {"service_name": name}
-            )
-            task = await asyncio.to_thread(
-                store.create_task,
-                caller=f"discord:{interaction.user.id}",
-                target=clean_target,
-                action=clean_action,
-                params=clean_params,
-                status="pending_approval",
-            )
-            client._posted_approvals.add(task["task_id"])
-            await interaction.followup.send(
-                content=f"⚠️ Xác nhận khởi động lại dịch vụ `{name}` trên `{clean_target}`:",
-                embed=_task_embed(task),
-                view=ApprovalView(task["task_id"]),
-            )
-        except (protocol.ProtocolError, ValueError) as exc:
-            await interaction.followup.send(f"❌ Lỗi: {exc}")
+        proto_action = "service_status" if action == "status" else "service_restart"
+        await _run_action(interaction, target, proto_action, {"service_name": name}, timeout=35)
 
-    @client.tree.command(name="remove_node", description="Xóa một máy Windows cũ khỏi danh sách quản lý")
+    @bot.tree.command(name="remove_node", description="Xóa một máy Windows cũ khỏi danh sách quản lý")
     @app_commands.describe(node="Tên máy Windows cần xóa")
     @app_commands.autocomplete(node=_node_autocomplete)
     async def cmd_remove_node(interaction: discord.Interaction, node: str):
@@ -533,13 +475,11 @@ def create_bot(cfg: BotConfig):
             return
         await interaction.response.defer(ephemeral=True)
         removed = await asyncio.to_thread(store.remove_node, node)
-        client._known_online.pop(node, None)
-        if removed:
-            await interaction.followup.send(f"🗑️ Đã xóa máy `{node}` khỏi danh sách.", ephemeral=True)
-        else:
-            await interaction.followup.send(f"❌ Không tìm thấy máy `{node}`.", ephemeral=True)
+        bot._known_online.pop(node, None)
+        msg = f"🗑️ Đã xóa máy `{node}` khỏi danh sách." if removed else f"❌ Không tìm thấy máy `{node}`."
+        await interaction.followup.send(msg, ephemeral=True)
 
-    @client.tree.command(name="history", description="Xem lịch sử lệnh đã chạy hoặc chi tiết 1 task_id")
+    @bot.tree.command(name="history", description="Xem lịch sử lệnh đã chạy hoặc chi tiết 1 task_id")
     @app_commands.describe(limit="Số dòng gần nhất (1..20)", task_id="Mã task_id cần xem chi tiết")
     async def cmd_history(interaction: discord.Interaction, limit: int = 10, task_id: str | None = None):
         if not await _guard(interaction):
@@ -561,17 +501,17 @@ def create_bot(cfg: BotConfig):
         embed.description = "\n".join(lines) if lines else "Chưa có tác vụ nào."
         await interaction.followup.send(embed=embed)
 
-    @client.tree.command(name="install_cmd", description="Sinh 1 dòng lệnh PowerShell cài Windows Agent (chạy nền + bật sẵn RDP)")
+    @bot.tree.command(name="install_cmd", description="Sinh 1 dòng lệnh PowerShell cài Windows Agent (chạy nền + bật sẵn RDP)")
     @app_commands.describe(
         enable_rdp="Bật sẵn Remote Desktop cho Computer Use (Windows Pro, mặc định True)",
-        poll_seconds="Chu kỳ kiểm tra lệnh mới (giây, mặc định 5)",
+        poll_seconds="Chu kỳ kiểm tra lệnh mới (giây, mặc định 3)",
         heartbeat_seconds="Chu kỳ gửi heartbeat (giây, mặc định 60)",
         node_name="Tên hiển thị tùy chỉnh (mặc định tự lấy tên máy Windows)",
     )
     async def cmd_install_cmd(
         interaction: discord.Interaction,
         enable_rdp: bool = True,
-        poll_seconds: int = 5,
+        poll_seconds: int = 3,
         heartbeat_seconds: int = 60,
         node_name: str | None = None,
     ):
@@ -589,22 +529,20 @@ def create_bot(cfg: BotConfig):
                 enable_rdp=enable_rdp,
             )
             await interaction.followup.send(
-                "Dán lệnh sau vào **PowerShell (Run as Administrator)** trên máy Windows "
-                "(chạy nền không cửa sổ đen, tự hiện tên máy trên Discord):\n"
+                "Dán lệnh sau vào **PowerShell (Run as Administrator)** trên máy Windows:\n"
                 f"```powershell\n{cmd}\n```",
                 ephemeral=True,
             )
         except (protocol.ProtocolError, ValueError, OSError) as exc:
             await interaction.followup.send(f"❌ Lỗi: {exc}", ephemeral=True)
 
-    return client
+    return bot
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
     cfg = BotConfig.from_env()
-    client = create_bot(cfg)
-    client.run(cfg.token)
+    create_bot(cfg).run(cfg.token)
 
 
 if __name__ == "__main__":

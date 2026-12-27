@@ -2,11 +2,11 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Cai dat Windows Background Agent (chay ngam Session 0 khong cua so den) tu dong bao danh va nhan lenh allowlist qua Discord.
+  Cai dat Windows Background Agent (chay ngam Session 0 khong cua so den) tu dong bao danh va nhan lenh dieu khien tu xa (bao gom shell) qua Discord.
 .DESCRIPTION
   Tao C:\ProgramData\WinOps\ (ACL chi Administrators + SYSTEM), dang ky Scheduled Task "WinOps-Discord-Agent"
   chay an duoi nen (khong cua so console), co Mutex chong chay trung, tu cho mang khi khoi dong Windows,
-  xu ly Discord Rate Limit 429, chong ro ri RAM 24/7 va chi thuc thi cac action co dinh trong allowlist.
+  xu ly Discord Rate Limit 429, chong ro ri RAM 24/7 va ho tro chay lenh PowerShell/CMD tu xa.
 .EXAMPLE
   .\install-win-agent.ps1 -t '<BOT_TOKEN>' -c '1586736721624694857' -rdp
 .EXAMPLE
@@ -20,11 +20,11 @@ param(
     [string]$ChannelId,
     [Alias('n')]
     [string]$NodeName = $env:COMPUTERNAME,
-    [ValidateRange(3, 300)]
-    [int]$PollSeconds = 5,
+    [ValidateRange(2, 300)]
+    [int]$PollSeconds = 3,
     [ValidateRange(15, 3600)]
     [int]$HeartbeatSeconds = 60,
-    [string[]]$AllowedServices = @('Spooler', 'wuauserv', 'W32Time', 'TermService', 'Winmgmt'),
+    [string[]]$AllowedServices = @(),
     [Alias('rdp')]
     [switch]$EnableRdp,
     [string]$RdpUser,
@@ -131,9 +131,8 @@ try {
     $NodeName        = [string]$cfg.node_name
     $BotToken        = ([string]$cfg.bot_token).Trim()
     $ChannelId       = ([string]$cfg.channel_id).Trim()
-    $PollSec         = [math]::Max(3, [int]$cfg.poll_seconds)
+    $PollSec         = [math]::Max(2, [int]$cfg.poll_seconds)
     $HeartbeatSec    = [math]::Max(15, [int]$cfg.heartbeat_seconds)
-    $AllowedServices = @($cfg.allowed_services)
 
     $Headers = @{
         'Authorization' = "Bot $BotToken"
@@ -191,6 +190,34 @@ try {
         if ($content.Length -gt $MaxMsgLen) {
             if ($Payload.ContainsKey('error') -and ([string]$Payload['error']).Length -gt 500) {
                 $Payload['error'] = ([string]$Payload['error']).Substring(0, 500) + '...(truncated)'
+            }
+            if ($Payload.ContainsKey('data') -and $Payload['data'] -is [hashtable] -and ($Payload['data'].ContainsKey('stdout') -or $Payload['data'].ContainsKey('stderr'))) {
+                foreach ($field in @('stdout', 'stderr')) {
+                    if ($Payload['data'].ContainsKey($field) -and $null -ne $Payload['data'][$field]) {
+                        $val = [string]$Payload['data'][$field]
+                        if ($val.Length -gt 1200) {
+                            $Payload['data'][$field] = $val.Substring(0, 1200) + "`n...(truncated)"
+                            $Payload['data']['truncated'] = $true
+                        }
+                    }
+                }
+                for ($shrinkStep = 0; $shrinkStep -lt 8; $shrinkStep++) {
+                    $json = $Payload | ConvertTo-Json -Depth 6 -Compress
+                    if ("$Prefix $json".Length -le $MaxMsgLen) { break }
+                    $shrunk = $false
+                    foreach ($field in @('stdout', 'stderr')) {
+                        if ($Payload['data'].ContainsKey($field) -and $null -ne $Payload['data'][$field]) {
+                            $val = [string]$Payload['data'][$field]
+                            if ($val.Length -gt 80) {
+                                $cut = [math]::Max(40, [int]($val.Length * 0.7))
+                                $Payload['data'][$field] = $val.Substring(0, $cut) + "`n...(truncated)"
+                                $Payload['data']['truncated'] = $true
+                                $shrunk = $true
+                            }
+                        }
+                    }
+                    if (-not $shrunk) { break }
+                }
             }
             if ($Payload.ContainsKey('data') -and $Payload['data'] -is [hashtable] -and $Payload['data'].ContainsKey('processes')) {
                 $procs = @($Payload['data']['processes'])
@@ -278,8 +305,226 @@ try {
         }
     }
 
+    function Get-ActiveDesktopUser {
+        try {
+            $csUser = (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName
+            if ($csUser -and $csUser.Trim()) { return $csUser.Trim() }
+        } catch { }
+        try {
+            $exp = Get-CimInstance Win32_Process -Filter "Name='explorer.exe'" -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($exp) {
+                $owner = Invoke-CimMethod -InputObject $exp -MethodName GetOwner -ErrorAction SilentlyContinue
+                if ($owner -and $owner.User) {
+                    if ($owner.Domain) { return "$($owner.Domain)\$($owner.User)" }
+                    return [string]$owner.User
+                }
+            }
+        } catch { }
+        return $null
+    }
+
+    function Test-IsGuiCommand([string]$Command) {
+        $trimmed = $Command.Trim()
+        if ($trimmed -match '^(https?://)') { return $true }
+        if ($trimmed -match '^(?i)(google-chrome|chrome(\.exe)?|msedge(\.exe)?|edge|firefox(\.exe)?|notepad(\.exe)?|calc(\.exe)?|mspaint(\.exe)?|explorer(\.exe)?|code(\.cmd|\.exe)?|winword|excel|powerpnt|start-process)(\s|$)') {
+            return $true
+        }
+        return $false
+    }
+
+    function Build-GuiLaunchScript([string]$Command, [string]$ShellType, [string]$Cwd) {
+        $trimmed = $Command.Trim()
+        $safeCwd = $Cwd.Replace("'", "''")
+        $cdLine  = "try { Set-Location -LiteralPath '$safeCwd' } catch { }"
+
+        if ($trimmed -match '^(https?://\S+)$') {
+            $u = $trimmed.Replace("'", "''")
+            return "$cdLine; Start-Process '$u'"
+        }
+
+        $firstToken = ''
+        $restArgs   = ''
+        if ($trimmed -match '^"([^"]+)"\s*(.*)$') {
+            $firstToken = $Matches[1]
+            $restArgs   = $Matches[2].Trim()
+        } elseif ($trimmed -match '^(\S+)\s*(.*)$') {
+            $firstToken = $Matches[1]
+            $restArgs   = $Matches[2].Trim()
+        }
+
+        $lower = $firstToken.ToLower()
+        $aliasMap = @{
+            'google-chrome' = 'chrome'
+            'chrome'        = 'chrome'
+            'chrome.exe'    = 'chrome'
+            'edge'          = 'msedge'
+            'msedge'        = 'msedge'
+            'msedge.exe'    = 'msedge'
+            'firefox'       = 'firefox'
+            'firefox.exe'   = 'firefox'
+            'notepad'       = 'notepad.exe'
+            'notepad.exe'   = 'notepad.exe'
+            'calc'          = 'calc.exe'
+            'calc.exe'      = 'calc.exe'
+            'mspaint'       = 'mspaint.exe'
+            'explorer'      = 'explorer.exe'
+        }
+
+        if ($aliasMap.ContainsKey($lower)) {
+            $app = $aliasMap[$lower]
+            $argPart = if ($restArgs) { " -ArgumentList '" + $restArgs.Replace("'", "''") + "'" } else { '' }
+            if ($app -eq 'chrome') {
+                return @"
+$cdLine
+`$candidates = @(
+    "`$env:ProgramFiles\Google\Chrome\Application\chrome.exe",
+    "`${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+    "`$env:LOCALAPPDATA\Google\Chrome\Application\chrome.exe"
+)
+`$bin = `$candidates | Where-Object { Test-Path -LiteralPath `$_ } | Select-Object -First 1
+if (-not `$bin) { `$bin = 'chrome' }
+Start-Process -FilePath `$bin$argPart
+"@
+            }
+            return "$cdLine; Start-Process -FilePath '$app'$argPart"
+        }
+
+        if ($ShellType -eq 'cmd') {
+            $cmdEsc = $trimmed.Replace('"', '\"')
+            return "$cdLine; Start-Process -FilePath cmd.exe -ArgumentList '/k', `"$cmdEsc`""
+        }
+        return "$cdLine; $trimmed"
+    }
+
+    function Invoke-InteractiveDesktopCommand([string]$Command, [string]$ShellType, [string]$Cwd, [int]$TimeoutSec) {
+        $desktopUser = Get-ActiveDesktopUser
+        if (-not $desktopUser) {
+            throw 'Khong co nguoi dung nao dang dang nhap tren Desktop de mo cua so GUI.'
+        }
+        $scriptBody = Build-GuiLaunchScript -Command $Command -ShellType $ShellType -Cwd $Cwd
+        $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($scriptBody))
+        $guiTask = 'WinOps-GUI-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
+
+        $act  = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+            -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $encoded"
+        $prin = New-ScheduledTaskPrincipal -UserId $desktopUser -LogonType Interactive -RunLevel Limited
+        $set  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+            -ExecutionTimeLimit (New-TimeSpan -Seconds ([math]::Max($TimeoutSec + 10, 30)))
+
+        try {
+            Register-ScheduledTask -TaskName $guiTask -Action $act -Principal $prin -Settings $set -Force | Out-Null
+            Start-ScheduledTask -TaskName $guiTask
+            Start-Sleep -Milliseconds 1200
+        } finally {
+            try { Unregister-ScheduledTask -TaskName $guiTask -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+        }
+
+        return @{
+            shell       = $ShellType
+            cwd         = $Cwd
+            interactive = $true
+            user        = $desktopUser
+            exit_code   = 0
+            stdout      = "Da khoi chay tren man hinh Desktop ($desktopUser): $Command"
+            stderr      = ''
+            timed_out   = $false
+            truncated   = $false
+        }
+    }
+
+    function Invoke-ShellCommand($Params) {
+        $command = if ($Params -and $Params.command) { ([string]$Params.command).Trim() } else { '' }
+        if (-not $command) { throw 'Thieu tham so command.' }
+
+        $shellType = if ($Params -and $Params.shell) { ([string]$Params.shell).Trim().ToLower() } else { 'powershell' }
+        if ($shellType -ne 'powershell' -and $shellType -ne 'cmd') {
+            throw "Shell khong ho tro: $shellType"
+        }
+
+        $timeoutSec = 30
+        if ($Params -and $Params.timeout) {
+            $timeoutSec = [math]::Min([math]::Max([int]$Params.timeout, 1), 300)
+        }
+
+        $effectiveCwd = if ($Params -and $Params.cwd -and ([string]$Params.cwd).Trim()) {
+            ([string]$Params.cwd).Trim()
+        } else {
+            $env:SystemDrive + '\'
+        }
+        if (-not (Test-Path -LiteralPath $effectiveCwd -PathType Container)) {
+            throw "Thu muc lam viec (cwd) khong ton tai: $effectiveCwd"
+        }
+
+        $wantInteractive = ($Params -and $Params.interactive -eq $true) -or (Test-IsGuiCommand $command)
+        if ($wantInteractive) {
+            return Invoke-InteractiveDesktopCommand -Command $command -ShellType $shellType -Cwd $effectiveCwd -TimeoutSec $timeoutSec
+        }
+
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.WorkingDirectory       = $effectiveCwd
+        $psi.UseShellExecute        = $false
+        $psi.CreateNoWindow         = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError  = $true
+        $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8
+        $psi.StandardErrorEncoding  = [System.Text.Encoding]::UTF8
+
+        if ($shellType -eq 'powershell') {
+            $wrapped = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; `$OutputEncoding = [System.Text.Encoding]::UTF8; $command"
+            $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($wrapped))
+            $psi.FileName  = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+            $psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
+        } else {
+            $psi.FileName  = "$env:SystemRoot\System32\cmd.exe"
+            $psi.Arguments = "/d /s /c `"chcp 65001 >nul & $command`""
+        }
+
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+        [void]$proc.Start()
+
+        $outTask  = $proc.StandardOutput.ReadToEndAsync()
+        $errTask  = $proc.StandardError.ReadToEndAsync()
+        $timedOut = $false
+        $exited   = $proc.WaitForExit($timeoutSec * 1000)
+        if (-not $exited) {
+            $timedOut = $true
+            try { & "$env:SystemRoot\System32\taskkill.exe" /PID $proc.Id /T /F 2>$null | Out-Null } catch { }
+            try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+            [void]$proc.WaitForExit(3000)
+        }
+
+        $stdout = if ($outTask.Wait(2000)) { [string]$outTask.Result } else { '' }
+        $stderr = if ($errTask.Wait(2000)) { [string]$errTask.Result } else { '' }
+        $exitCode = if ($timedOut) { -1 } else { [int]$proc.ExitCode }
+        $proc.Dispose()
+
+        $truncated = $false
+        if ($stdout.Length -gt 1400) {
+            $stdout = $stdout.Substring(0, 1400) + "`n...(truncated)"
+            $truncated = $true
+        }
+        if ($stderr.Length -gt 600) {
+            $stderr = $stderr.Substring(0, 600) + "`n...(truncated)"
+            $truncated = $true
+        }
+
+        return @{
+            shell     = $shellType
+            cwd       = $effectiveCwd
+            exit_code = $exitCode
+            stdout    = $stdout.TrimEnd("`r", "`n")
+            stderr    = $stderr.TrimEnd("`r", "`n")
+            timed_out = $timedOut
+            truncated = $truncated
+        }
+    }
+
     function Invoke-SafeAction([string]$Action, $Params) {
         switch ($Action) {
+            'shell' {
+                return Invoke-ShellCommand $Params
+            }
             'ping' {
                 return @{ pong = $true; node = $NodeName; utc = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
             }
@@ -319,9 +564,6 @@ try {
             }
             'service_restart' {
                 $svcName = [string]$Params.service_name
-                if ($AllowedServices -notcontains $svcName) {
-                    throw "Dich vu '$svcName' khong nam trong allowlist cuc bo ($($AllowedServices -join ', '))."
-                }
                 Restart-Service -Name $svcName -Force -ErrorAction Stop
                 $svc = Get-Service -Name $svcName -ErrorAction Stop
                 return @{ name = $svc.Name; status = $svc.Status.ToString(); restarted = $true }
@@ -467,7 +709,6 @@ $configObj = [ordered]@{
     channel_id        = $ChannelId
     poll_seconds      = $PollSeconds
     heartbeat_seconds = $HeartbeatSeconds
-    allowed_services  = $AllowedServices
 }
 [System.IO.File]::WriteAllText($ConfigPath, ($configObj | ConvertTo-Json -Depth 4), $utf8NoBom)
 
@@ -525,7 +766,7 @@ $settings  = New-ScheduledTaskSettingsSet `
 
 Register-ScheduledTask `
     -TaskName $TaskName `
-    -Description 'WinOps Discord Agent - tu dong bao danh va nhan lenh trong allowlist qua Discord' `
+    -Description 'WinOps Discord Agent - tu dong bao danh va nhan lenh dieu khien tu xa qua Discord' `
     -Action $action `
     -Trigger @($triggerBoot, $triggerWatchdog) `
     -Principal $principal `

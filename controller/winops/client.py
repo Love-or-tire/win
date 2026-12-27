@@ -97,11 +97,8 @@ def dispatch_and_wait(
     action: str,
     params: dict[str, Any] | None = None,
     timeout_sec: int = 25,
-    allow_mutating: bool = False,
 ) -> dict[str, Any]:
     clean_target, clean_action, clean_params = protocol.validate_command(target, action, params)
-    if protocol.is_mutating(clean_action) and not allow_mutating:
-        raise protocol.ProtocolError("Action thay đổi hệ thống cần xác nhận trước khi chạy.")
     task = store.create_task(
         caller=caller,
         target=clean_target,
@@ -112,7 +109,7 @@ def dispatch_and_wait(
     send_discord_command(task)
     is_broadcast = clean_target.lower() == "all"
     expected_online = len([n for n in store.list_nodes() if n["online"]]) if is_broadcast else 1
-    deadline = time.monotonic() + max(5, min(timeout_sec, 60))
+    deadline = time.monotonic() + max(5, min(timeout_sec, 315))
 
     while time.monotonic() < deadline:
         latest = store.get_task(task["task_id"])
@@ -139,7 +136,6 @@ def dispatch_many_and_wait(
     action: str,
     params: dict[str, Any] | None = None,
     timeout_sec: int = 25,
-    allow_mutating: bool = False,
 ) -> list[dict[str, Any]]:
     """Gửi lệnh song song tới nhiều máy Windows cùng lúc, giữ đúng thứ tự danh sách targets."""
     if not targets:
@@ -152,7 +148,6 @@ def dispatch_many_and_wait(
                 action=action,
                 params=params,
                 timeout_sec=timeout_sec,
-                allow_mutating=allow_mutating,
             )
         ]
 
@@ -167,7 +162,6 @@ def dispatch_many_and_wait(
                 action=action,
                 params=params,
                 timeout_sec=timeout_sec,
-                allow_mutating=allow_mutating,
             ): node_name
             for node_name in targets
         }

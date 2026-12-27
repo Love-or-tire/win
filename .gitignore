@@ -1,9 +1,6 @@
 .venv/
 __pycache__/
+.pytest_cache/
 *.egg-info/
 *.db
-*.retry
-*.msi
-ansible/inventory.yml
-
 .env

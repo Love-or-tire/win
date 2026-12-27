@@ -8,7 +8,7 @@ import sqlite3
 import threading
 import uuid
 from contextlib import contextmanager
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -324,8 +324,3 @@ def list_tasks(limit: int = 20, *, status: str | None = None) -> list[dict[str, 
     with connect() as conn:
         rows = conn.execute(sql, args).fetchall()
     return [_hydrate_task(r) for r in rows]
-
-
-def is_approval_expired(task: dict[str, Any], ttl_minutes: int = 30) -> bool:
-    created = datetime.fromisoformat(task["created_utc"])
-    return datetime.now(timezone.utc) - created > timedelta(minutes=ttl_minutes)

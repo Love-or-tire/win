@@ -1,4 +1,4 @@
-"""Giao thức bản tin JSON và allowlist tác vụ an toàn giữa Linux Controller và Windows Agent qua Discord."""
+"""Giao thức bản tin JSON giữa Linux Controller và Windows Agent qua Discord."""
 
 from __future__ import annotations
 
@@ -12,10 +12,12 @@ PREFIX_CMD = "[WINOPS:CMD]"
 PREFIX_RESULT = "[WINOPS:RESULT]"
 
 DISCORD_MAX_CONTENT = 1950  # Chừa biên an toàn dưới mức 2000 ký tự của Discord
+MAX_SHELL_COMMAND_LEN = 1400
+MAX_SHELL_TIMEOUT = 300
 NODE_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,63}$")
 SERVICE_NAME_RE = re.compile(r"^[A-Za-z0-9_.$-]{1,128}$")
+VALID_SHELLS = frozenset({"powershell", "cmd"})
 
-# Allowlist cứng: KHÔNG có action thực thi shell/PowerShell tùy ý.
 READ_ONLY_ACTIONS = frozenset({
     "ping",
     "health_check",
@@ -24,22 +26,11 @@ READ_ONLY_ACTIONS = frozenset({
     "service_status",
     "rdp_info",
 })
-MUTATING_ACTIONS = frozenset({
-    "service_restart",
-})
-ALLOWED_ACTIONS = READ_ONLY_ACTIONS | MUTATING_ACTIONS
-
-DEFAULT_ALLOWED_SERVICES = (
-    "Spooler",
-    "wuauserv",
-    "W32Time",
-    "TermService",
-    "Winmgmt",
-)
+ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart"})
 
 
 class ProtocolError(ValueError):
-    """Lỗi dữ liệu hoặc action nằm ngoài allowlist."""
+    """Lỗi dữ liệu hoặc action không hợp lệ."""
 
 
 def validate_node_name(name: str, *, allow_all: bool = False) -> str:
@@ -55,7 +46,7 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
     clean_target = validate_node_name(target, allow_all=True)
     if action not in ALLOWED_ACTIONS:
         raise ProtocolError(
-            f"Action không nằm trong allowlist: {action!r}. Được phép: {', '.join(sorted(ALLOWED_ACTIONS))}"
+            f"Action không hỗ trợ: {action!r}. Được phép: {', '.join(sorted(ALLOWED_ACTIONS))}"
         )
     raw = dict(params or {})
     clean_params: dict[str, Any] = {}
@@ -73,14 +64,40 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
         if not (1 <= top_n <= 25):
             raise ProtocolError("top phải nằm trong khoảng 1..25.")
         clean_params["top"] = top_n
+    elif action == "shell":
+        cmd = str(raw.get("command") or "").strip()
+        if not cmd:
+            raise ProtocolError("command không được để trống.")
+        if len(cmd) > MAX_SHELL_COMMAND_LEN:
+            raise ProtocolError(f"command quá dài (tối đa {MAX_SHELL_COMMAND_LEN} ký tự).")
+        clean_params["command"] = cmd
+
+        shell_name = str(raw.get("shell") or "powershell").strip().lower()
+        if shell_name not in VALID_SHELLS:
+            raise ProtocolError(f"shell không hợp lệ: {shell_name!r}. Chỉ hỗ trợ: {', '.join(sorted(VALID_SHELLS))}")
+        clean_params["shell"] = shell_name
+
+        if raw.get("cwd") is not None and str(raw.get("cwd")).strip():
+            cwd = str(raw.get("cwd")).strip()
+            if len(cwd) > 260:
+                raise ProtocolError("cwd quá dài (tối đa 260 ký tự).")
+            clean_params["cwd"] = cwd
+
+        if raw.get("timeout") is not None:
+            try:
+                shell_timeout = int(raw.get("timeout"))
+            except (TypeError, ValueError) as exc:
+                raise ProtocolError("timeout phải là số nguyên.") from exc
+            if not (1 <= shell_timeout <= MAX_SHELL_TIMEOUT):
+                raise ProtocolError(f"timeout phải nằm trong khoảng 1..{MAX_SHELL_TIMEOUT} giây.")
+            clean_params["timeout"] = shell_timeout
+
+        if raw.get("interactive") is not None:
+            clean_params["interactive"] = bool(raw.get("interactive"))
     elif raw:
         raise ProtocolError(f"Action {action!r} không nhận tham số bổ sung: {sorted(raw)}")
 
     return clean_target, action, clean_params
-
-
-def is_mutating(action: str) -> bool:
-    return action in MUTATING_ACTIONS
 
 
 def encode_message(prefix: str, payload: dict[str, Any]) -> str:
@@ -90,15 +107,37 @@ def encode_message(prefix: str, payload: dict[str, Any]) -> str:
     if len(msg) <= DISCORD_MAX_CONTENT:
         return msg
 
-    # Nếu payload quá dài (vd: danh sách tiến trình hoặc chuỗi lỗi dài), rút gọn an toàn nhưng vẫn giữ JSON hợp lệ
     compact = dict(payload)
     if isinstance(compact.get("error"), str) and len(compact["error"]) > 600:
         compact["error"] = compact["error"][:600] + "...(truncated)"
-    if isinstance(compact.get("data"), dict) and isinstance(compact["data"].get("processes"), list):
-        procs = list(compact["data"]["processes"])
-        while procs and len(f"{prefix} " + json.dumps({**compact, "data": {**compact["data"], "processes": procs, "truncated": True}}, ensure_ascii=False, separators=(",", ":"))) > DISCORD_MAX_CONTENT:
-            procs.pop()
-        compact["data"] = {**compact["data"], "processes": procs, "truncated": True}
+    if isinstance(compact.get("data"), dict):
+        data_copy = dict(compact["data"])
+        if isinstance(data_copy.get("processes"), list):
+            procs = list(data_copy["processes"])
+            while procs and len(f"{prefix} " + json.dumps({**compact, "data": {**data_copy, "processes": procs, "truncated": True}}, ensure_ascii=False, separators=(",", ":"))) > DISCORD_MAX_CONTENT:
+                procs.pop()
+            data_copy["processes"] = procs
+            data_copy["truncated"] = True
+            compact["data"] = data_copy
+        elif "stdout" in data_copy or "stderr" in data_copy:
+            for field in ("stdout", "stderr"):
+                val = data_copy.get(field)
+                if isinstance(val, str) and len(val) > 1200:
+                    data_copy[field] = val[:1200] + "\n...(truncated)"
+                    data_copy["truncated"] = True
+            compact["data"] = data_copy
+            while len(f"{prefix} " + json.dumps(compact, ensure_ascii=False, separators=(",", ":"))) > DISCORD_MAX_CONTENT:
+                shrunk = False
+                for field in ("stdout", "stderr"):
+                    val = data_copy.get(field)
+                    if isinstance(val, str) and len(val) > 80:
+                        cut = max(40, int(len(val) * 0.7))
+                        data_copy[field] = val[:cut] + "\n...(truncated)"
+                        data_copy["truncated"] = True
+                        shrunk = True
+                compact["data"] = data_copy
+                if not shrunk:
+                    break
 
     body = json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
     msg = f"{prefix} {body}"

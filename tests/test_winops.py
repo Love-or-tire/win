@@ -61,7 +61,11 @@ def test_auto_register_case_insensitive_and_remove_node():
 
 @pytest.mark.parametrize("target,action,params", [
     ("bad name!", "ping", {}),
-    ("pc01", "exec_shell", {"cmd": "whoami"}),
+    ("pc01", "unknown_action", {"cmd": "whoami"}),
+    ("pc01", "shell", {"command": ""}),
+    ("pc01", "shell", {"command": "whoami", "shell": "bash"}),
+    ("pc01", "shell", {"command": "whoami", "timeout": 999}),
+    ("pc01", "shell", {"command": "x" * 1500}),
     ("pc01", "service_status", {"service_name": "bad;whoami"}),
     ("pc01", "process_list", {"top": 999}),
     ("pc01", "process_list", {"top": "abc"}),
@@ -70,6 +74,48 @@ def test_auto_register_case_insensitive_and_remove_node():
 def test_protocol_rejects_unsafe_input(target, action, params):
     with pytest.raises(protocol.ProtocolError):
         protocol.validate_command(target, action, params)
+
+
+def test_protocol_validates_and_truncates_shell_command():
+    target, action, params = protocol.validate_command(
+        "PC01",
+        "shell",
+        {"command": "whoami && dir", "shell": "CMD", "cwd": "C:\\Users", "timeout": 45, "interactive": True},
+    )
+    assert target == "PC01"
+    assert action == "shell"
+    assert params == {
+        "command": "whoami && dir",
+        "shell": "cmd",
+        "cwd": "C:\\Users",
+        "timeout": 45,
+        "interactive": True,
+    }
+
+    encoded = protocol.encode_message(
+        protocol.PREFIX_RESULT,
+        {
+            "task_id": "sh01",
+            "node": "PC01",
+            "ok": True,
+            "data": {
+                "shell": "powershell",
+                "cwd": "C:\\",
+                "exit_code": 0,
+                "stdout": "A" * 3000,
+                "stderr": "B" * 1500,
+                "timed_out": False,
+                "truncated": False,
+            },
+        },
+    )
+    assert len(encoded) <= protocol.DISCORD_MAX_CONTENT
+    decoded = protocol.decode_message(encoded)
+    assert decoded is not None
+    _, data = decoded
+    assert data["data"]["exit_code"] == 0
+    assert data["data"]["truncated"] is True
+    assert "truncated" in data["data"]["stdout"]
 
 
 def test_encode_message_truncates_safely_under_discord_limit():
@@ -226,6 +272,7 @@ def test_mcp_exposes_expected_tools():
             return {tool.name for tool in await client.list_tools()}
 
     assert asyncio.run(names()) == {
+        "run_shell",
         "list_nodes",
         "ping_node",
         "check_health",
@@ -233,7 +280,7 @@ def test_mcp_exposes_expected_tools():
         "get_system_info",
         "get_processes",
         "check_service",
+        "restart_service",
         "get_rdp_info",
-        "plan_service_restart",
         "get_task_result",
     }

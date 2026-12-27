@@ -23,6 +23,7 @@ app = typer.Typer(no_args_is_help=True, help="Quản trị máy Windows từ Lin
 console = Console()
 
 ACTIONS_MENU = [
+    ("shell", "Chạy lệnh PowerShell / CMD hoặc mở app GUI (Remote Control)"),
     ("screen", "Xem & điều khiển màn hình Windows (mở Remmina / Computer Use)"),
     ("ping", "Ping kiểm tra phản hồi"),
     ("health_check", "Đo CPU / RAM / Disk / Uptime"),
@@ -30,7 +31,7 @@ ACTIONS_MENU = [
     ("process_list", "Xem top tiến trình tốn RAM/CPU"),
     ("rdp_info", "Kiểm tra trạng thái Remote Desktop (RDP)"),
     ("service_status", "Xem trạng thái một dịch vụ Windows"),
-    ("service_restart", "Khởi động lại một dịch vụ (trong allowlist)"),
+    ("service_restart", "Khởi động lại một dịch vụ Windows"),
 ]
 
 
@@ -52,6 +53,30 @@ def table(title: str, columns: list[str], rows: list[list]) -> None:
     console.print(out)
 
 
+def _print_shell_output(data: dict) -> None:
+    exit_code = data.get("exit_code")
+    ec_color = "green" if exit_code == 0 else "red"
+    flags = []
+    if data.get("shell"):
+        flags.append(str(data["shell"]))
+    if data.get("cwd"):
+        flags.append(str(data["cwd"]))
+    if data.get("timed_out"):
+        flags.append("TIMEOUT")
+    if data.get("truncated"):
+        flags.append("TRUNCATED")
+    meta = f" ({' · '.join(flags)})" if flags else ""
+    console.print(f"  [{ec_color}]exit={exit_code}[/]{escape(meta)}")
+    stdout = data.get("stdout") or ""
+    stderr = data.get("stderr") or ""
+    if stdout:
+        typer.echo(stdout)
+    if stderr:
+        console.print(f"[red]{escape(stderr)}[/]")
+    if not stdout and not stderr:
+        console.print("  [dim](không có output)[/]")
+
+
 def _print_task_result(task: dict) -> None:
     color = "green" if task["status"] == "done" else ("yellow" if task["status"] == "partial_failed" else "red")
     console.print(
@@ -60,8 +85,21 @@ def _print_task_result(task: dict) -> None:
     )
     if task.get("error"):
         console.print(f"  [red]Lỗi:[/] {escape(str(task['error']))}")
-    if task.get("result_data") is not None:
-        console.print_json(json.dumps(task["result_data"], ensure_ascii=False))
+    res = task.get("result_data")
+    if res is not None:
+        if task["action"] == "shell" and isinstance(res, dict):
+            if "exit_code" in res:
+                _print_shell_output(res)
+                return
+            if str(task.get("target", "")).lower() == "all":
+                for node_name, node_res in sorted(res.items()):
+                    console.print(f"\n[bold cyan]── {escape(node_name)} ──[/]")
+                    if isinstance(node_res, dict) and node_res.get("error"):
+                        console.print(f"  [red]Lỗi:[/] {escape(str(node_res['error']))}")
+                    if isinstance(node_res, dict) and isinstance(node_res.get("data"), dict):
+                        _print_shell_output(node_res["data"])
+                return
+        console.print_json(json.dumps(res, ensure_ascii=False))
 
 
 def _safe_addstr(stdscr, y: int, x: int, text: str, attr: int = 0) -> None:
@@ -189,28 +227,138 @@ def remove(
 
 
 @app.command()
+def sh(
+    target: str = typer.Argument(..., help="Tên máy Windows (hoặc 'all')"),
+    command: str = typer.Argument(..., help="Lệnh PowerShell/CMD hoặc app GUI cần chạy (vd: google-chrome)"),
+    use_cmd: bool = typer.Option(False, "--cmd", help="Chạy bằng cmd.exe thay vì PowerShell"),
+    gui: bool = typer.Option(False, "--gui", "-g", help="Chạy trên màn hình Desktop của user đang đăng nhập (mở cửa sổ GUI)"),
+    cwd: str = typer.Option(None, "--cwd", help="Thư mục làm việc trên máy Windows"),
+    timeout: int = typer.Option(60, "--timeout", min=1, max=300, help="Thời gian timeout lệnh (giây)"),
+) -> None:
+    """Chạy nhanh một lệnh PowerShell/CMD hoặc mở app GUI từ xa trên máy Windows."""
+    shell_type = "cmd" if use_cmd else "powershell"
+    params: dict = {"command": command, "shell": shell_type, "timeout": timeout}
+    if cwd:
+        params["cwd"] = cwd
+    if gui:
+        params["interactive"] = True
+    try:
+        with console.status(f"Đang chạy [{shell_type}{'/GUI' if gui else ''}] trên [bold]{target}[/]..."):
+            task = client.dispatch_and_wait(
+                caller=caller(),
+                target=target,
+                action="shell",
+                params=params,
+                timeout_sec=min(timeout + 15, 315),
+            )
+    except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
+        fail(exc)
+    _print_task_result(task)
+    res = task.get("result_data")
+    if task["status"] != "done":
+        raise typer.Exit(1)
+    if isinstance(res, dict) and "exit_code" in res and res["exit_code"] != 0:
+        raise typer.Exit(1)
+
+
+@app.command()
+def shell(
+    target: str = typer.Argument(..., help="Tên máy Windows (hoặc 'all')"),
+    command: str = typer.Argument(None, help="Lệnh cần chạy (bỏ trống để mở phiên shell tương tác liên tục)"),
+    use_cmd: bool = typer.Option(False, "--cmd", help="Mặc định dùng cmd.exe thay vì PowerShell"),
+    gui: bool = typer.Option(False, "--gui", "-g", help="Mặc định chạy trên màn hình Desktop của user"),
+    cwd: str = typer.Option(None, "--cwd", help="Thư mục làm việc ban đầu"),
+    timeout: int = typer.Option(60, "--timeout", min=1, max=300, help="Thời gian timeout mỗi lệnh (giây)"),
+) -> None:
+    """Mở phiên remote shell tương tác tới máy Windows (hoặc chạy 1 lệnh nếu truyền kèm command)."""
+    if command:
+        sh(target=target, command=command, use_cmd=use_cmd, gui=gui, cwd=cwd, timeout=timeout)
+        return
+
+    shell_type = "cmd" if use_cmd else "powershell"
+    gui_mode = gui
+    current_cwd = cwd
+    console.print(
+        f"[bold cyan]WinOps Remote Shell[/] → [bold]{escape(target)}[/] "
+        f"(gõ `:cmd` / `:ps` đổi shell, `:gui` bật/tắt chế độ Desktop, `:cwd <đường_dẫn>`, `exit` thoát)"
+    )
+    while True:
+        tag = ("CMD" if shell_type == "cmd" else "PS") + ("+GUI" if gui_mode else "")
+        loc = f" {current_cwd}" if current_cwd else ""
+        try:
+            line = input(f"{target} ({tag}{loc})> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            console.print("\nĐã đóng phiên remote shell.")
+            return
+        if not line:
+            continue
+        if line.lower() in ("exit", "quit", ":q"):
+            console.print("Đã đóng phiên remote shell.")
+            return
+        if line == ":cmd":
+            shell_type = "cmd"
+            console.print("[cyan]Đã chuyển sang cmd.exe[/]")
+            continue
+        if line == ":ps":
+            shell_type = "powershell"
+            console.print("[cyan]Đã chuyển sang PowerShell[/]")
+            continue
+        if line == ":gui":
+            gui_mode = not gui_mode
+            console.print(f"[cyan]Chế độ Desktop GUI: {'BẬT' if gui_mode else 'TẮT'}[/]")
+            continue
+        if line.startswith(":cwd "):
+            current_cwd = line[5:].strip() or None
+            console.print(f"[cyan]Thư mục làm việc: {escape(current_cwd or '(mặc định)')}[/]")
+            continue
+
+        params: dict = {"command": line, "shell": shell_type, "timeout": timeout}
+        if current_cwd:
+            params["cwd"] = current_cwd
+        if gui_mode:
+            params["interactive"] = True
+        try:
+            with console.status(f"Đang thực thi trên [bold]{target}[/]..."):
+                task = client.dispatch_and_wait(
+                    caller=caller(),
+                    target=target,
+                    action="shell",
+                    params=params,
+                    timeout_sec=min(timeout + 15, 315),
+                )
+        except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
+            console.print(f"[red]Lỗi:[/] {escape(str(exc))}")
+            continue
+        _print_task_result(task)
+
+
+@app.command()
 def send(
     target: str = typer.Argument(..., help="Tên máy Windows (hoặc 'all')"),
-    action: str = typer.Argument(..., help="ping | health_check | system_info | process_list | service_status | service_restart | rdp_info"),
+    action: str = typer.Argument(..., help="shell | ping | health_check | system_info | process_list | service_status | service_restart | rdp_info"),
+    command: str = typer.Option(None, "--cmd", "-c", help="Lệnh shell cần chạy (cho action 'shell')"),
+    shell_type: str = typer.Option("powershell", "--shell", help="powershell hoặc cmd (cho action 'shell')"),
+    cwd: str = typer.Option(None, "--cwd", help="Thư mục làm việc (cho action 'shell')"),
     service: str = typer.Option(None, "--service", "-s", help="Tên dịch vụ Windows (cho service_status / service_restart)"),
     top: int = typer.Option(10, "--top", min=1, max=25, help="Số tiến trình (cho process_list)"),
-    timeout: int = typer.Option(25, "--timeout", min=5, max=60, help="Thời gian chờ phản hồi (giây)"),
+    timeout: int = typer.Option(30, "--timeout", min=5, max=300, help="Thời gian chờ phản hồi (giây)"),
 ) -> None:
     """Gửi lệnh điều khiển trực tiếp từ terminal Linux xuống máy Windows qua Discord."""
-    params = {}
-    if action in ("service_status", "service_restart"):
+    params: dict = {}
+    if action == "shell":
+        if not command:
+            fail(ValueError("Cần truyền --cmd '<lệnh>' cho action 'shell'"))
+        params["command"] = command
+        params["shell"] = shell_type
+        params["timeout"] = timeout
+        if cwd:
+            params["cwd"] = cwd
+    elif action in ("service_status", "service_restart"):
         if not service:
             fail(ValueError("Cần truyền --service <tên_dịch_vụ>"))
         params["service_name"] = service
     elif action == "process_list":
         params["top"] = top
-
-    allow_mutating = False
-    if protocol.is_mutating(action):
-        if not typer.confirm(f"Xác nhận chạy '{action}' ({params}) trên '{target}'?"):
-            console.print("Đã hủy.")
-            raise typer.Exit(1)
-        allow_mutating = True
 
     try:
         with console.status(f"Đang gửi lệnh [cyan]{action}[/] tới [bold]{target}[/] qua Discord..."):
@@ -219,8 +367,7 @@ def send(
                 target=target,
                 action=action,
                 params=params,
-                timeout_sec=timeout,
-                allow_mutating=allow_mutating,
+                timeout_sec=min(timeout + 15, 315) if action == "shell" else timeout,
             )
     except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
         fail(exc)
@@ -296,18 +443,21 @@ def _execute_menu_action(chosen: list[str]) -> bool:
             _open_rdp_window(node_name, user=rdp_user or None)
         return True
 
-    params = {}
-    if action in ("service_status", "service_restart"):
+    params: dict = {}
+    wait_timeout = 25
+    if action == "shell":
+        cmd_text = typer.prompt("Nhập lệnh PowerShell/CMD cần chạy").strip()
+        if not cmd_text:
+            console.print("Đã hủy.")
+            return False
+        shell_pick = typer.prompt("Loại shell (powershell / cmd)", default="powershell").strip().lower()
+        shell_timeout = typer.prompt("Timeout (giây, 1..300)", default=60, type=int)
+        params = {"command": cmd_text, "shell": shell_pick, "timeout": shell_timeout}
+        wait_timeout = min(shell_timeout + 15, 315)
+    elif action in ("service_status", "service_restart"):
         params["service_name"] = typer.prompt("Tên dịch vụ Windows (vd: Spooler, wuauserv, TermService)")
     elif action == "process_list":
         params["top"] = typer.prompt("Số tiến trình muốn xem (1..25)", default=10, type=int)
-
-    allow_mutating = False
-    if protocol.is_mutating(action):
-        if not typer.confirm(f"Xác nhận chạy '{action}' song song trên {len(chosen)} máy ({', '.join(chosen)})?"):
-            console.print("Đã hủy.")
-            return False
-        allow_mutating = True
 
     with console.status(f"Đang gửi song song [cyan]{action}[/] tới [bold]{len(chosen)}[/] máy ({', '.join(chosen)})..."):
         tasks = client.dispatch_many_and_wait(
@@ -315,7 +465,7 @@ def _execute_menu_action(chosen: list[str]) -> bool:
             targets=chosen,
             action=action,
             params=params,
-            allow_mutating=allow_mutating,
+            timeout_sec=wait_timeout,
         )
     for task in tasks:
         _print_task_result(task)
@@ -378,7 +528,7 @@ def install_cmd(
     token: str = typer.Option(None, "--token", help="Discord Bot Token (mặc định đọc .env / WINOPS_DISCORD_TOKEN)"),
     channel_id: str = typer.Option(None, "--channel-id", help="Discord Channel ID (mặc định đọc .env / WINOPS_DISCORD_CHANNEL_ID)"),
     repo: str = typer.Option(None, "--repo", help="owner/ten trên GitHub (mặc định lấy từ git origin)"),
-    poll_seconds: int = typer.Option(5, "--poll-seconds", min=3, max=300),
+    poll_seconds: int = typer.Option(3, "--poll-seconds", min=2, max=300),
     heartbeat_seconds: int = typer.Option(60, "--heartbeat-seconds", min=15, max=3600),
     node_name: str = typer.Option(None, "--node-name", help="Tên máy tùy chỉnh (mặc định lấy COMPUTERNAME)"),
     enable_rdp: bool = typer.Option(True, "--rdp/--no-rdp", help="Bật sẵn Remote Desktop (Computer Use, Windows Pro)"),

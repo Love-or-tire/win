@@ -1,28 +1,30 @@
-# Hướng dẫn WinOps (Thuần Discord + MCP)
+# Hướng dẫn WinOps (Discord + Remote Shell + MCP)
 
 ## 1. Kiến trúc hoạt động
 
-- **Windows Agent** (`scripts/install-win-agent.ps1`): cài bằng 1 dòng PowerShell, tạo Windows Scheduled Task `WinOps-Discord-Agent` chạy nền (`-WindowStyle Hidden`, không cửa sổ đen). Khi bật máy, Agent tự gửi `[WINOPS:HELLO]` kèm tên máy (`COMPUTERNAME`) và thông số lên kênh Discord, sau đó gửi `[WINOPS:HEARTBEAT]` mỗi 60 giây và kiểm tra lệnh `[WINOPS:CMD]` mỗi 5 giây.
-- **Linux Discord Bot** (`winops-discord`): tự động lắng nghe `[WINOPS:HELLO]` / `[WINOPS:HEARTBEAT]` để đăng ký máy vào SQLite (`~/.local/state/winops/winops.db`), nhận slash command trên Discord, và hiện nút **Xác nhận chạy / Hủy bỏ** cho các lệnh thay đổi hệ thống (kể cả lệnh do AI đề xuất qua MCP).
-- **Linux MCP Server** (`winops-mcp`): cho phép AI trên Linux (Claude Code, Antigravity, v.v.) xem danh sách mọi máy Windows đã tự đăng ký và điều khiển trực tiếp qua Discord.
+- **Windows Agent** (`scripts/install-win-agent.ps1`): cài bằng 1 dòng PowerShell (`i.ps1`), tạo Scheduled Task `WinOps-Discord-Agent` chạy ngầm không cửa sổ đen, tự báo danh `[WINOPS:HELLO]` khi bật máy, gửi `[WINOPS:HEARTBEAT]` mỗi 60s và nhận lệnh mỗi 3s. Hỗ trợ chạy mọi lệnh PowerShell / CMD và tự đẩy app GUI (`google-chrome`, `notepad`, `--gui`...) thẳng lên màn hình Desktop của user đang đăng nhập.
+- **Linux Discord Bot & TUI** (`winops bot` / `winops-discord`): tự động lưu danh sách máy vào SQLite (`~/.local/state/winops/winops.db`), cung cấp dashboard chọn nhiều máy chạy lệnh song song và các slash command trên Discord.
+- **Linux MCP Server** (`winops-mcp`): cung cấp `run_shell` cùng các công cụ quản trị cho AI (Claude Code, Antigravity...).
 
-## 2. Danh sách Slash Commands trên Discord
+## 2. Slash Commands trên Discord
 
 | Lệnh | Chức năng |
 | --- | --- |
+| `/shell <target> <command> [shell] [cwd] [timeout] [interactive]` | Chạy bất kỳ lệnh PowerShell / CMD hoặc mở app GUI trên máy Windows (hoặc `all`) |
 | `/nodes` | Liệt kê tất cả máy Windows đã tự báo danh (online/offline, CPU, RAM, Disk, IP, RDP) |
 | `/ping <target>` | Ping kiểm tra máy Windows có đang phản hồi hay không |
 | `/health <target>` | Đo tức thì CPU, RAM, ổ đĩa `C:`, uptime, RDP |
 | `/sysinfo <target>` | Xem OS, CPU, RAM, IP và tài khoản đang đăng nhập |
 | `/processes <target> [top]` | Xem top tiến trình tốn RAM/CPU nhất |
-| `/service <target> <name> [status\|restart]` | Xem hoặc khởi động lại dịch vụ Windows (trong allowlist, có nút xác nhận) |
+| `/service <target> <name> [status\|restart]` | Xem hoặc khởi động lại dịch vụ Windows |
 | `/rdp <target>` | Kiểm tra trạng thái Remote Desktop (Computer Use) & IP |
-| `/history [limit] [task_id]` | Xem lịch sử audit SQLite hoặc chi tiết 1 task |
+| `/remove_node <node>` | Xóa máy Windows cũ khỏi danh sách |
+| `/history [limit] [task_id]` | Xem lịch sử tác vụ SQLite hoặc chi tiết 1 task |
 | `/install_cmd` | Sinh 1 dòng lệnh PowerShell cài cho máy Windows mới (trả về riêng tư) |
 
-## 3. Chạy Bot liên tục trên Linux bằng `systemd --user`
+## 3. Chạy Bot ngầm liên tục trên Linux (`systemd --user`)
 
-Tạo tệp `~/.config/systemd/user/winops-discord.service`:
+Tạo `~/.config/systemd/user/winops-discord.service`:
 
 ```ini
 [Unit]
@@ -40,18 +42,15 @@ RestartSec=5
 WantedBy=default.target
 ```
 
-Bật dịch vụ:
-
 ```bash
 systemctl --user daemon-reload
 systemctl --user enable --now winops-discord
-journalctl --user -u winops-discord -f
 ```
 
 ## 4. Gỡ cài đặt trên Windows
 
-Chạy trong PowerShell (Administrator):
+Chạy trong PowerShell (Run as Administrator):
 
 ```powershell
-.\scripts\install-win-agent.ps1 -Uninstall
+irm https://raw.githubusercontent.com/Love-or-tire/win/main/i.ps1 -Out $env:TEMP\i.ps1; powershell -ep bypass $env:TEMP\i.ps1 -Uninstall
 ```
