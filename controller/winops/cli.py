@@ -5,8 +5,11 @@ from __future__ import annotations
 import curses
 import getpass
 import json
+import logging
 import os
 import sys
+import threading
+from pathlib import Path
 
 import typer
 from rich.console import Console
@@ -369,11 +372,206 @@ def history(
     )
 
 
+def _start_bot_background() -> dict[str, str]:
+    """Chạy Discord Bot ở background thread, ghi log ra ~/.local/state/winops/bot.log để không vỡ TUI."""
+    state = {"status": "Đang kết nối Discord...", "error": ""}
+    log_path = store.db_path().parent / "bot.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def _worker() -> None:
+        try:
+            cfg = discord_bot.BotConfig.from_env()
+            root_logger = logging.getLogger()
+            for h in list(root_logger.handlers):
+                root_logger.removeHandler(h)
+            fh = logging.FileHandler(log_path, encoding="utf-8")
+            fh.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+            root_logger.addHandler(fh)
+            root_logger.setLevel(logging.INFO)
+
+            bot_client = discord_bot.create_bot(cfg)
+            orig_ready = getattr(bot_client, "on_ready", None)
+
+            @bot_client.event
+            async def on_ready():
+                state["status"] = f"ONLINE ({bot_client.user})"
+                if orig_ready:
+                    await orig_ready()
+
+            bot_client.run(cfg.token, log_handler=None)
+        except Exception as exc:
+            state["status"] = "LỖI"
+            state["error"] = str(exc)
+
+    thread = threading.Thread(target=_worker, name="winops-discord-bg", daemon=True)
+    thread.start()
+    return state
+
+
+def _run_interactive_dashboard(bot_state: dict[str, str]) -> None:
+    """Giao diện chính của `winops bot`: live danh sách máy với ô tích bên trái + điều khiển nhiều máy."""
+    selected_names: set[str] = set()
+    cursor = 0
+
+    while True:
+        def _pick_screen(stdscr):
+            nonlocal cursor
+            curses.curs_set(0)
+            stdscr.timeout(1000)  # Tự làm mới danh sách máy mỗi 1 giây
+            while True:
+                rows = store.list_nodes()
+                names_now = {n["name"] for n in rows}
+                selected_names.intersection_update(names_now)
+                if rows:
+                    cursor = max(0, min(cursor, len(rows) - 1))
+                else:
+                    cursor = 0
+
+                stdscr.erase()
+                h, w = stdscr.getmaxyx()
+                bot_line = f" WinOps Bot: {bot_state['status']} | Máy đã kết nối: {len(rows)} | Đã tích: {len(selected_names)}"
+                stdscr.addnstr(0, 0, bot_line, max(1, w - 1), curses.A_BOLD)
+                if bot_state["error"]:
+                    stdscr.addnstr(1, 0, f" Lỗi Bot: {bot_state['error']}", max(1, w - 1))
+                else:
+                    help_line = " [↑/↓] Di chuyển  [Space] Tích/Bỏ tích  [a] Chọn tất cả  [Enter] Điều khiển  [i] Lệnh cài Win  [q] Thoát"
+                    stdscr.addnstr(1, 0, help_line, max(1, w - 1))
+                stdscr.addnstr(2, 0, "-" * max(1, min(w - 1, 110)), max(1, w - 1))
+
+                if not rows:
+                    stdscr.addnstr(4, 2, "Chưa có máy Windows nào gọi về Discord.", max(1, w - 3))
+                    stdscr.addnstr(5, 2, "Bấm phím [i] để xem lệnh 1 dòng cài trên Windows — cài xong máy sẽ tự hiện ở đây!", max(1, w - 3))
+                else:
+                    for idx, n in enumerate(rows):
+                        y = idx + 3
+                        if y >= h - 2:
+                            break
+                        mark = "[x]" if n["name"] in selected_names else "[ ]"
+                        st = "ONLINE " if n["online"] else "OFFLINE"
+                        rdp_flag = "RDP:ON " if n["rdp_enabled"] else "RDP:OFF"
+                        line = (
+                            f" {mark} {n['name']:<20} {st}  CPU:{n['cpu_pct']:>5}%  "
+                            f"RAM:{n['ram_pct']:>5}%  {rdp_flag}  IP:{n['local_ip'] or 'N/A'}"
+                        )
+                        attr = curses.A_REVERSE if idx == cursor else curses.A_NORMAL
+                        stdscr.addnstr(y, 0, line, max(1, w - 1), attr)
+
+                stdscr.addnstr(
+                    h - 1,
+                    0,
+                    f" Log bot: {store.db_path().parent / 'bot.log'}",
+                    max(1, w - 1),
+                )
+                stdscr.refresh()
+
+                ch = stdscr.getch()
+                if ch == -1:
+                    continue
+                if ch in (ord("q"), 27):
+                    return ("quit", [])
+                if ch == ord("i"):
+                    return ("install", [])
+                if not rows:
+                    continue
+                if ch in (curses.KEY_UP, ord("k")):
+                    cursor = (cursor - 1) % len(rows)
+                elif ch in (curses.KEY_DOWN, ord("j")):
+                    cursor = (cursor + 1) % len(rows)
+                elif ch == ord(" "):
+                    name = rows[cursor]["name"]
+                    if name in selected_names:
+                        selected_names.remove(name)
+                    else:
+                        selected_names.add(name)
+                elif ch == ord("a"):
+                    if len(selected_names) == len(rows):
+                        selected_names.clear()
+                    else:
+                        selected_names.update(names_now)
+                elif ch in (10, 13, curses.KEY_ENTER):
+                    chosen = [n["name"] for n in rows if n["name"] in selected_names]
+                    if not chosen:
+                        chosen = [rows[cursor]["name"]]
+                    return ("run", chosen)
+
+        mode, chosen = curses.wrapper(_pick_screen)
+        if mode == "quit":
+            console.print("Đã thoát WinOps Bot.")
+            return
+        if mode == "install":
+            console.clear()
+            try:
+                cmd = deploy.windows_install_command(
+                    bot_token=os.environ.get("WINOPS_DISCORD_TOKEN") or "",
+                    channel_id=os.environ.get("WINOPS_DISCORD_CHANNEL_ID") or "",
+                    enable_rdp=True,
+                )
+                console.print("[bold cyan]Lệnh 1 dòng cài trên máy Windows (PowerShell Run as Administrator):[/]\n")
+                typer.echo(cmd)
+            except Exception as exc:
+                console.print(f"[red]Lỗi:[/] {escape(str(exc))}")
+            typer.prompt("\nBấm Enter để quay lại danh sách máy", default="", show_default=False)
+            continue
+
+        # Thực thi lệnh trên các máy đã tích chọn
+        console.clear()
+        console.print(f"Máy đã tích chọn ({len(chosen)}): [bold cyan]{', '.join(chosen)}[/]\n")
+        table("Chọn hành động điều khiển", ["Số", "Action", "Mô tả"], [[i + 1, a, d] for i, (a, d) in enumerate(ACTIONS_MENU)])
+        raw_pick = typer.prompt(f"Nhập số (1..{len(ACTIONS_MENU)}, hoặc 0 để quay lại)", default="0")
+        if not raw_pick.isdigit() or int(raw_pick) == 0:
+            continue
+        pick = int(raw_pick)
+        if not (1 <= pick <= len(ACTIONS_MENU)):
+            console.print("[red]Lựa chọn không hợp lệ.[/]")
+            typer.prompt("Bấm Enter để quay lại", default="", show_default=False)
+            continue
+
+        action = ACTIONS_MENU[pick - 1][0]
+        if action == "screen":
+            rdp_user = typer.prompt("Tài khoản đăng nhập Windows (để trống để tự nhập trong Remmina)", default="")
+            for node_name in chosen:
+                _open_rdp_window(node_name, user=rdp_user or None)
+        else:
+            params = {}
+            if action in ("service_status", "service_restart"):
+                params["service_name"] = typer.prompt("Tên dịch vụ Windows (vd: Spooler, wuauserv, TermService)")
+            elif action == "process_list":
+                params["top"] = typer.prompt("Số tiến trình muốn xem (1..25)", default=10, type=int)
+
+            allow_mutating = False
+            if protocol.is_mutating(action):
+                if not typer.confirm(f"Xác nhận chạy '{action}' trên {len(chosen)} máy ({', '.join(chosen)})?"):
+                    continue
+                allow_mutating = True
+
+            for node_name in chosen:
+                try:
+                    with console.status(f"Đang gửi [cyan]{action}[/] → [bold]{node_name}[/]..."):
+                        task = client.dispatch_and_wait(
+                            caller=caller(),
+                            target=node_name,
+                            action=action,
+                            params=params,
+                            allow_mutating=allow_mutating,
+                        )
+                    _print_task_result(task)
+                except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
+                    console.print(f"[red]Lỗi trên {escape(node_name)}:[/] {escape(str(exc))}")
+
+        typer.prompt("\nBấm Enter để quay lại danh sách máy", default="", show_default=False)
+
+
 @app.command()
-def bot() -> None:
-    """Chạy Discord Bot (`winops-discord`)."""
+def bot(
+    headless: bool = typer.Option(False, "--headless", help="Chỉ chạy bot ngầm không mở giao diện (dùng cho systemd)"),
+) -> None:
+    """Chạy Discord Bot kèm giao diện tích chọn & điều khiển nhiều máy Windows ngay trên terminal."""
     client.load_dotenv_if_present()
-    discord_bot.main()
+    if headless or not (sys.stdin.isatty() and sys.stdout.isatty()):
+        discord_bot.main()
+        return
+    bot_state = _start_bot_background()
+    _run_interactive_dashboard(bot_state)
 
 
 @app.command()
