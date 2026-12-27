@@ -1,0 +1,18 @@
+# Allowlist do NGƯỜI quản trị sửa. CLI/MCP không cho truyền đè các biến này.
+allowed_services:
+  - Spooler
+  - W32Time
+  - wuauserv
+
+# Thư mục trên máy Linux chứa bộ cài đã tải và kiểm tra trước.
+app_source_dir: /srv/winops/packages
+
+# Chỉ cài được đúng file MSI + SHA256 khai báo ở đây.
+app_catalog:
+  example-app:
+    display_name: "Example App*"       # khớp DisplayName trong Programs and Features
+    versions:
+      "1.2.0":
+        file: example-app-1.2.0.msi
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        require_signature: true

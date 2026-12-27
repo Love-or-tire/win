@@ -1,0 +1,15 @@
+# Mẫu. install.sh chép thành inventory.yml (không đưa lên Git). Thêm máy: winops add <tên> -u <user>
+all:
+  children:
+    windows:
+      vars:
+        ansible_connection: ssh
+        ansible_shell_type: powershell
+        ansible_ssh_private_key_file: ~/.ssh/winops
+        node_tags: ["tag:win-node"]   # không đặt tên biến là `tags` (từ khóa của Ansible)
+      children:
+        office:
+          hosts: {}
+          #  office-pc01:
+          #    ansible_host: office-pc01.your-tailnet.ts.net
+          #    ansible_user: winadmin

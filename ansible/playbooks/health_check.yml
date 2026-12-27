@@ -1,0 +1,29 @@
+- name: Kiểm tra sức khỏe máy Windows (chỉ đọc)
+  hosts: windows
+  gather_facts: false
+  tasks:
+    - name: Kiểm tra kết nối
+      ansible.windows.win_ping:
+
+    - name: Thu thập uptime, CPU, RAM, đĩa
+      ansible.windows.win_powershell:
+        script: |
+          [CmdletBinding(SupportsShouldProcess)]
+          param()
+          $os = Get-CimInstance Win32_OperatingSystem
+          $cpu = (Get-CimInstance Win32_Processor | Measure-Object LoadPercentage -Average).Average
+          $disks = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
+              '{0} trống {1:N1}/{2:N1} GB' -f $_.DeviceID, ($_.FreeSpace / 1GB), ($_.Size / 1GB)
+          }
+          $Ansible.Changed = $false
+          $Ansible.Result = @{
+              uptime_hours = [math]::Round(((Get-Date) - $os.LastBootUpTime).TotalHours, 1)
+              cpu_percent  = [int]$cpu
+              ram_used_pct = [math]::Round(100 * (1 - $os.FreePhysicalMemory / $os.TotalVisibleMemorySize), 1)
+              disks        = @($disks)
+          }
+      register: health
+
+    - name: Báo cáo
+      ansible.builtin.debug:
+        msg: "{{ health.result }}"

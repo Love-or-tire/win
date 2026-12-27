@@ -1,0 +1,3 @@
+# Giữ nguyên byte để SHA256 của script khớp giữa máy này và GitHub.
+*.ps1 -text
+*.sh text eol=lf
