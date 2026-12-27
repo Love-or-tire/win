@@ -19,6 +19,7 @@ app = typer.Typer(no_args_is_help=True, help="Quản trị máy Windows từ Lin
 console = Console()
 
 ACTIONS_MENU = [
+    ("screen", "Xem & điều khiển màn hình Windows (mở Remmina / Computer Use)"),
     ("ping", "Ping kiểm tra phản hồi"),
     ("health_check", "Đo CPU / RAM / Disk / Uptime"),
     ("system_info", "Xem thông tin OS / phần cứng / IP"),
@@ -173,9 +174,61 @@ def send(
     raise typer.Exit(0 if task["status"] == "done" else 1)
 
 
+def _open_rdp_window(target: str, user: str | None = None, *, ask_live: bool = True) -> bool:
+    """Lấy IP máy Windows qua Discord (hoặc cache SQLite) và mở thẳng cửa sổ Remmina trên Linux."""
+    import shutil
+    import subprocess
+
+    ip = ""
+    enabled = True
+    if ask_live:
+        try:
+            with console.status(f"Đang hỏi thông tin màn hình RDP từ [bold]{target}[/] qua Discord..."):
+                task = client.dispatch_and_wait(caller=caller(), target=target, action="rdp_info")
+            if task["status"] == "done" and isinstance(task.get("result_data"), dict):
+                info = task["result_data"]
+                ip = str(info.get("ip") or "")
+                enabled = bool(info.get("rdp_enabled"))
+        except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
+            console.print(f"[yellow]Không hỏi trực tiếp được qua Discord ({escape(str(exc))}), thử dùng IP lưu gần nhất...[/]")
+
+    if not ip:
+        cached = store.get_node(target)
+        if cached and cached.get("local_ip") and cached["local_ip"] != "N/A":
+            ip = cached["local_ip"]
+            enabled = bool(cached.get("rdp_enabled", True))
+
+    if not ip or ip == "N/A":
+        console.print(f"[red]Không tìm thấy IP của máy {escape(target)}.[/]")
+        return False
+
+    console.print(f"Máy: [bold]{escape(target)}[/] · IP: [cyan]{escape(ip)}[/] · RDP: {'[green]BẬT[/]' if enabled else '[red]TẮT[/]'}")
+    if not enabled:
+        console.print("[yellow]RDP đang tắt trên máy Windows.[/] Cài lại với cờ `-rdp` (Windows Pro) hoặc bật trong Settings → Remote Desktop.")
+        return False
+
+    uri = f"rdp://{user}@{ip}" if user else f"rdp://{ip}"
+    remmina = shutil.which("remmina")
+    xfreerdp = shutil.which("xfreerdp")
+    if remmina:
+        subprocess.Popen([remmina, "-c", uri], start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        console.print(f"[green]Đã mở màn hình {escape(target)} bằng Remmina[/] (`remmina -c {escape(uri)}`).")
+        return True
+    if xfreerdp:
+        cmd = [xfreerdp, f"/v:{ip}", "/dynamic-resolution", "+clipboard"]
+        if user:
+            cmd.append(f"/u:{user}")
+        subprocess.Popen(cmd, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        console.print(f"[green]Đã mở màn hình {escape(target)} bằng xfreerdp[/] (`/v:{escape(ip)}`).")
+        return True
+
+    console.print(f"[yellow]Chưa có Remmina/xfreerdp trên Linux.[/] Cài: `sudo apt install -y remmina remmina-plugin-rdp`, rồi chạy: `remmina -c {escape(uri)}`")
+    return False
+
+
 @app.command()
 def ui() -> None:
-    """Mở giao diện CLI tương tác để tích chọn 1 hoặc nhiều máy Windows và gửi lệnh điều khiển."""
+    """Mở giao diện CLI tương tác để tích chọn 1 hoặc nhiều máy Windows và điều khiển / xem màn hình."""
     rows = store.list_nodes()
     if not rows:
         console.print("[yellow]Chưa có máy Windows nào báo danh trên Discord.[/] Cài trên Windows bằng `winops install-cmd` trước.")
@@ -194,10 +247,16 @@ def ui() -> None:
 
     console.print(f"\nMáy đã chọn: [bold cyan]{', '.join(chosen)}[/]")
     table("Chọn hành động", ["Số", "Action", "Mô tả"], [[i + 1, a, d] for i, (a, d) in enumerate(ACTIONS_MENU)])
-    pick = typer.prompt("Nhập số hành động (1..7)", type=int)
+    pick = typer.prompt(f"Nhập số hành động (1..{len(ACTIONS_MENU)})", type=int)
     if not (1 <= pick <= len(ACTIONS_MENU)):
         fail(ValueError("Lựa chọn không hợp lệ."))
     action = ACTIONS_MENU[pick - 1][0]
+
+    if action == "screen":
+        rdp_user = typer.prompt("Tài khoản đăng nhập Windows (để trống để tự nhập trên cửa sổ Remmina)", default="")
+        for node_name in chosen:
+            _open_rdp_window(node_name, user=rdp_user or None)
+        return
 
     params = {}
     if action in ("service_status", "service_restart"):
@@ -228,39 +287,33 @@ def ui() -> None:
 
 
 @app.command()
+def screen(
+    target: str = typer.Argument(..., help="Tên máy Windows cần xem màn hình"),
+    user: str = typer.Option(None, "--user", "-u", help="Tài khoản đăng nhập Windows (tùy chọn)"),
+    cached: bool = typer.Option(False, "--cached", help="Dùng ngay IP đã lưu gần nhất (không chờ hỏi lại qua Discord)"),
+) -> None:
+    """Mở thẳng cửa sổ xem & điều khiển màn hình máy Windows (Remmina / Computer Use)."""
+    ok = _open_rdp_window(target, user=user, ask_live=not cached)
+    raise typer.Exit(0 if ok else 1)
+
+
+@app.command()
 def rdp(
     target: str = typer.Argument(..., help="Tên máy Windows cần mở phiên Computer Use (RDP)"),
     user: str = typer.Option(None, "--user", "-u", help="Tài khoản đăng nhập Windows (vd: aiuser)"),
-    open_remmina: bool = typer.Option(False, "--open", help="Tự mở cửa sổ Remmina ngay trên máy Linux"),
+    open_remmina: bool = typer.Option(True, "--open/--no-open", help="Tự mở cửa sổ Remmina ngay trên máy Linux (mặc định bật)"),
 ) -> None:
-    """Kiểm tra trạng thái RDP (Computer Use) qua Discord và tạo/mở kết nối Remmina từ Linux."""
-    import shutil
-    import subprocess
-
+    """Kiểm tra trạng thái RDP (Computer Use) qua Discord và mở kết nối Remmina từ Linux."""
+    if open_remmina:
+        ok = _open_rdp_window(target, user=user, ask_live=True)
+        raise typer.Exit(0 if ok else 1)
     try:
         with console.status(f"Đang hỏi thông tin RDP từ [bold]{target}[/] qua Discord..."):
             task = client.dispatch_and_wait(caller=caller(), target=target, action="rdp_info")
     except (protocol.ProtocolError, RuntimeError, ValueError) as exc:
         fail(exc)
-    if task["status"] != "done" or not isinstance(task.get("result_data"), dict):
-        _print_task_result(task)
-        raise typer.Exit(1)
-
-    info = task["result_data"]
-    ip = info.get("ip") or ""
-    enabled = bool(info.get("rdp_enabled"))
-    uri = f"rdp://{user}@{ip}" if (user and ip) else (f"rdp://{ip}" if ip else "")
-
-    console.print(f"Máy: [bold]{escape(target)}[/] · IP: [cyan]{escape(ip or 'N/A')}[/] · RDP: {'[green]BẬT[/]' if enabled else '[red]TẮT[/]'}")
-    if not enabled:
-        console.print("[yellow]RDP đang tắt trên máy Windows.[/] Cài lại với cờ `-rdp` (Windows Pro) hoặc bật trong Settings → Remote Desktop.")
-        raise typer.Exit(1)
-    console.print(f"Lệnh mở màn hình (Computer Use): [bold]remmina -c {escape(uri)}[/]")
-    if open_remmina and uri:
-        if not shutil.which("remmina"):
-            fail(RuntimeError("Chưa cài Remmina trên Linux. Cài bằng: sudo apt install remmina remmina-plugin-rdp"))
-        subprocess.Popen(["remmina", "-c", uri], start_new_session=True)
-        console.print("[green]Đã mở Remmina! Bạn hoặc AI (qua computer-use-linux) có thể thao tác trong cửa sổ này.[/]")
+    _print_task_result(task)
+    raise typer.Exit(0 if task["status"] == "done" else 1)
 
 
 @app.command("install-cmd")
