@@ -410,7 +410,7 @@ def download_file(
 @mcp.tool
 def redteam(
     node: str,
-    op: Literal["netstat", "local_users", "scheduled_tasks", "wifi_creds", "clipboard", "port_scan", "cred_dump", "persistence", "registry", "arp", "privcheck", "spray", "smb_enum", "clean_logs", "service_persist", "sched_persist", "cmdkey", "ad_enum"],
+    op: Literal["netstat", "local_users", "scheduled_tasks", "wifi_creds", "clipboard", "port_scan", "cred_dump", "persistence", "registry", "arp", "privcheck", "spray", "smb_enum", "clean_logs", "service_persist", "sched_persist", "cmdkey", "ad_enum", "keylog", "wmi_exec", "spn_enum", "browser_creds", "uac_bypass"],
     host: str | None = None,
     ports: str | None = None,
     name: str | None = None,
@@ -422,11 +422,13 @@ def redteam(
     users: str | None = None,
     passwords: str | None = None,
     delay: int | None = None,
+    user: str | None = None,
+    password: str | None = None,
     timeout_sec: int = 35,
 ) -> dict[str, Any]:
     """Nhóm action redteam trên Windows: netstat, local_users, scheduled_tasks, wifi_creds, clipboard, port_scan, cred_dump, persistence, registry, arp, privcheck, spray, smb_enum, clean_logs, service_persist, sched_persist, cmdkey, ad_enum."""
     params: dict[str, Any] = {"op": op}
-    for k, v in (("host", host), ("ports", ports), ("name", name), ("value", value), ("path", path), ("sub", sub), ("text", text), ("out", out), ("users", users), ("passwords", passwords), ("delay", delay)):
+    for k, v in (("host", host), ("ports", ports), ("name", name), ("value", value), ("path", path), ("sub", sub), ("text", text), ("out", out), ("users", users), ("passwords", passwords), ("delay", delay), ("user", user), ("password", password)):
         if v is not None:
             params[k] = v
     try:

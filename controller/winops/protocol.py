@@ -31,7 +31,7 @@ READ_ONLY_ACTIONS = frozenset({
     "event_logs",
 })
 ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart", "screenshot", "computer_use", "write_file", "chrome_devtools", "self_update", "power", "kill_process", "download_file", "redteam"})
-REDTEAM_OPS = frozenset({"netstat", "local_users", "scheduled_tasks", "wifi_creds", "clipboard", "port_scan", "cred_dump", "persistence", "registry", "arp", "privcheck", "spray", "smb_enum", "clean_logs", "service_persist", "sched_persist", "cmdkey", "ad_enum"})
+REDTEAM_OPS = frozenset({"netstat", "local_users", "scheduled_tasks", "wifi_creds", "clipboard", "port_scan", "cred_dump", "persistence", "registry", "arp", "privcheck", "spray", "smb_enum", "clean_logs", "service_persist", "sched_persist", "cmdkey", "ad_enum", "keylog", "wmi_exec", "spn_enum", "browser_creds", "uac_bypass"})
 COMPUTER_USE_OPS = frozenset({"move", "click", "dblclick", "rightclick", "drag", "type", "key", "hotkey", "scroll", "screenshot", "list_windows", "focus_window", "bg_click", "bg_type"})
 CHROME_DEVTOOLS_OPS = frozenset({"launch", "list_tabs", "open_url", "activate_tab", "close_tab", "eval_js", "screenshot", "version"})
 POWER_OPS = frozenset({"reboot", "shutdown", "lock"})
@@ -220,7 +220,7 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
         if op not in REDTEAM_OPS:
             raise ProtocolError(f"redteam op không hợp lệ: {op!r}")
         clean_params["op"] = op
-        for field in ("host", "name", "command", "value", "path", "text", "sub", "out", "ports", "users", "passwords"):
+        for field in ("host", "name", "command", "value", "path", "text", "sub", "out", "ports", "users", "passwords", "user", "password"):
             if raw.get(field) is not None:
                 clean_params[field] = str(raw[field])[:1000]
         if raw.get("delay") is not None:

