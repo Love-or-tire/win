@@ -283,4 +283,6 @@ def test_mcp_exposes_expected_tools():
         "restart_service",
         "get_rdp_info",
         "get_task_result",
+        "screenshot",
+        "computer_use",
     }

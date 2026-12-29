@@ -6,6 +6,12 @@
 
 Chạy trong **PowerShell (Run as Administrator)**:
 
+**Cách 1 — Ngắn gọn bằng `npm` / `npx` (nếu máy có Node.js):**
+```powershell
+npx -y github:Love-or-tire/win -t '<BOT_TOKEN>' -c 1586736721624694857 -rdp
+```
+
+**Cách 2 — PowerShell thuần (không cần Node.js):**
 ```powershell
 irm https://raw.githubusercontent.com/Love-or-tire/win/main/i.ps1 -Out $env:TEMP\i.ps1; powershell -ep bypass $env:TEMP\i.ps1 -t '<BOT_TOKEN>' -c 1586736721624694857 -rdp
 ```

@@ -1,0 +1,12 @@
+{
+  "name": "winops-install",
+  "version": "0.3.0",
+  "description": "Cài đặt nhanh WinOps Windows Agent qua npm/npx",
+  "bin": {
+    "winops-install": "bin/install.js"
+  },
+  "files": [
+    "bin/install.js",
+    "scripts/install-win-agent.ps1"
+  ]
+}

@@ -55,6 +55,7 @@ def windows_install_command(
     node_name: str | None = None,
     enable_rdp: bool = False,
     strict: bool = False,
+    use_npm: bool = False,
 ) -> str:
     """Sinh 1 dòng lệnh PowerShell cài đặt Windows Agent chạy nền (không cửa sổ đen)."""
     token = bot_token.strip()
@@ -82,6 +83,9 @@ def windows_install_command(
         extra += f" -HeartbeatSeconds {heartbeat_seconds}"
     if node_name:
         extra += f" -n {_ps_quote(node_name)}"
+
+    if use_npm:
+        return f"npx -y github:{resolved_slug} -t {_ps_quote(token)} -c {chan}{extra}"
 
     if not strict:
         return (

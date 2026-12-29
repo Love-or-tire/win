@@ -476,7 +476,7 @@ Start-Process -FilePath `$bin$argPart
             $psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
         } else {
             $psi.FileName  = "$env:SystemRoot\System32\cmd.exe"
-            $psi.Arguments = "/d /s /c `"chcp 65001 >nul & $command`""
+            $psi.Arguments = "/d /s /c `"chcp 65001 >nul 2>&1 & $command`""
         }
 
         $proc = New-Object System.Diagnostics.Process
@@ -521,19 +521,31 @@ Start-Process -FilePath `$bin$argPart
     }
 
     function Send-DiscordFile([string]$FilePath, [string]$Caption) {
+        $client = $null
+        $form = $null
+        $fs = $null
         try {
             Add-Type -AssemblyName System.Net.Http
             $client = New-Object System.Net.Http.HttpClient
+            $client.Timeout = [TimeSpan]::FromSeconds(30)
             $client.DefaultRequestHeaders.Add('Authorization', "Bot $BotToken")
             $form = New-Object System.Net.Http.MultipartFormDataContent
-            $sc = New-Object System.Net.Http.StringContent($Caption)
+            $sc = New-Object System.Net.Http.StringContent($Caption, [System.Text.Encoding]::UTF8)
             $form.Add($sc, 'content')
-            $fc = New-Object System.Net.Http.StreamContent([System.IO.File]::OpenRead($FilePath))
+            $fs = [System.IO.File]::OpenRead($FilePath)
+            $fc = New-Object System.Net.Http.StreamContent($fs)
             $fc.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('image/png')
             $form.Add($fc, 'files[0]', [System.IO.Path]::GetFileName($FilePath))
             $resp = $client.PostAsync("$ApiBase/channels/$ChannelId/messages", $form).Result
             return $resp.IsSuccessStatusCode
-        } catch { return $false }
+        } catch {
+            Write-AgentLog "Loi upload file Discord: $($_.Exception.Message)"
+            return $false
+        } finally {
+            if ($fs) { try { $fs.Dispose() } catch { } }
+            if ($form) { try { $form.Dispose() } catch { } }
+            if ($client) { try { $client.Dispose() } catch { } }
+        }
     }
 
     function Invoke-ComputerUseAction($Params) {
@@ -570,7 +582,8 @@ Start-Process -FilePath `$bin$argPart
             try { Unregister-ScheduledTask -TaskName $cuTask -Confirm:$false -ErrorAction SilentlyContinue } catch { }
         }
         if (-not (Test-Path -LiteralPath $outFile)) { throw 'Computer-use helper khong tra ket qua.' }
-        $raw = Get-Content -LiteralPath $outFile -Raw | ConvertFrom-Json
+        Start-Sleep -Milliseconds 150
+        $raw = Get-Content -LiteralPath $outFile -Raw -Encoding UTF8 | ConvertFrom-Json
         if ($op -eq 'screenshot' -and (Test-Path -LiteralPath $imgFile)) {
             Send-DiscordFile $imgFile "screenshot $NodeName" | Out-Null
         }
@@ -615,12 +628,14 @@ Start-Process -FilePath `$bin$argPart
                 return @{ top = $top; processes = @($procs) }
             }
             'service_status' {
-                $svcName = [string]$Params.service_name
+                $svcName = if ($Params -and $Params.service_name) { ([string]$Params.service_name).Trim() } else { '' }
+                if (-not $svcName) { throw 'Thieu tham so service_name.' }
                 $svc = Get-Service -Name $svcName -ErrorAction Stop
                 return @{ name = $svc.Name; display_name = $svc.DisplayName; status = $svc.Status.ToString(); start_type = $svc.StartType.ToString() }
             }
             'service_restart' {
-                $svcName = [string]$Params.service_name
+                $svcName = if ($Params -and $Params.service_name) { ([string]$Params.service_name).Trim() } else { '' }
+                if (-not $svcName) { throw 'Thieu tham so service_name.' }
                 Restart-Service -Name $svcName -Force -ErrorAction Stop
                 $svc = Get-Service -Name $svcName -ErrorAction Stop
                 return @{ name = $svc.Name; status = $svc.Status.ToString(); restarted = $true }
