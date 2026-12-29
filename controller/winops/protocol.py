@@ -31,8 +31,8 @@ READ_ONLY_ACTIONS = frozenset({
     "event_logs",
 })
 ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart", "screenshot", "computer_use", "write_file", "chrome_devtools"})
-COMPUTER_USE_OPS = frozenset({"move", "click", "dblclick", "rightclick", "drag", "type", "key", "hotkey", "scroll", "screenshot", "list_windows", "focus_window"})
-CHROME_DEVTOOLS_OPS = frozenset({"launch", "list_tabs", "open_url", "activate_tab", "close_tab", "eval_js", "version"})
+COMPUTER_USE_OPS = frozenset({"move", "click", "dblclick", "rightclick", "drag", "type", "key", "hotkey", "scroll", "screenshot", "list_windows", "focus_window", "bg_click", "bg_type"})
+CHROME_DEVTOOLS_OPS = frozenset({"launch", "list_tabs", "open_url", "activate_tab", "close_tab", "eval_js", "screenshot", "version"})
 
 
 class ProtocolError(ValueError):
@@ -185,6 +185,8 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
             clean_params["tab_id"] = str(raw["tab_id"]).strip()[:128]
         if raw.get("js") is not None and str(raw["js"]).strip():
             clean_params["js"] = str(raw["js"]).strip()[:1200]
+        if raw.get("headless") is not None:
+            clean_params["headless"] = bool(raw["headless"])
     elif raw:
         raise ProtocolError(f"Action {action!r} không nhận tham số bổ sung: {sorted(raw)}")
 

@@ -164,7 +164,7 @@ def screenshot(node: str, timeout_sec: int = 35) -> dict[str, Any]:
 @mcp.tool
 def computer_use(
     node: str,
-    op: Literal["screenshot", "move", "click", "dblclick", "rightclick", "drag", "type", "key", "hotkey", "scroll", "list_windows", "focus_window"] = "screenshot",
+    op: Literal["screenshot", "move", "click", "dblclick", "rightclick", "drag", "type", "key", "hotkey", "scroll", "list_windows", "focus_window", "bg_click", "bg_type"] = "screenshot",
     x: int | None = None,
     y: int | None = None,
     x2: int | None = None,
@@ -175,7 +175,7 @@ def computer_use(
     delta: int | None = None,
     timeout_sec: int = 35,
 ) -> dict[str, Any]:
-    """Điều khiển trực tiếp màn hình & cửa sổ Windows: move/click/dblclick/rightclick/drag/type/key/hotkey/scroll/screenshot/list_windows/focus_window."""
+    """Điều khiển trực tiếp hoặc chạy nền (bg_click/bg_type không cướp chuột/focus) trên máy Windows."""
     params: dict[str, Any] = {"op": op}
     if x is not None:
         params["x"] = x
@@ -281,14 +281,15 @@ def get_event_logs(
 @mcp.tool
 def chrome_devtools(
     node: str,
-    op: Literal["launch", "list_tabs", "open_url", "activate_tab", "close_tab", "eval_js", "version"] = "list_tabs",
+    op: Literal["launch", "list_tabs", "open_url", "activate_tab", "close_tab", "eval_js", "screenshot", "version"] = "list_tabs",
     port: int = 9222,
     url: str | None = None,
     tab_id: str | None = None,
     js: str | None = None,
+    headless: bool = False,
     timeout_sec: int = 25,
 ) -> dict[str, Any]:
-    """Điều khiển Chrome DevTools trên máy Windows (không hiện cửa sổ đen): launch, list_tabs, open_url, activate_tab, close_tab, eval_js, version."""
+    """Điều khiển Chrome DevTools trên máy Windows (hỗ trợ headless=True ẩn hoàn toàn để người dùng làm việc song song)."""
     params: dict[str, Any] = {"op": op, "port": port}
     if url:
         params["url"] = url
@@ -296,6 +297,8 @@ def chrome_devtools(
         params["tab_id"] = tab_id
     if js:
         params["js"] = js
+    if headless:
+        params["headless"] = True
     try:
         return _dispatch(node, "chrome_devtools", params, timeout_sec=timeout_sec)
     except (protocol.ProtocolError, RuntimeError) as exc:

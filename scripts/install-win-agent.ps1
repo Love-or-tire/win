@@ -752,7 +752,8 @@ Start-Process -FilePath `$bin$argPart
                 $port = if ($Params -and $Params.port) { [int]$Params.port } else { 9222 }
                 $url = if ($Params -and $Params.url) { ([string]$Params.url).Trim() } else { '' }
                 if ($op -eq 'launch') {
-                    $arg = "--remote-debugging-port=$port --user-data-dir=`"$env:TEMP\winops-chrome-dev`""
+                    $headlessFlag = if ($Params -and $Params.headless -eq $true) { '--headless=new --disable-gpu ' } else { '' }
+                    $arg = "${headlessFlag}--remote-debugging-port=$port --user-data-dir=`"$env:TEMP\winops-chrome-dev`""
                     if ($url) { $arg += " `"$url`"" }
                     return Invoke-InteractiveDesktopCommand -Command "chrome $arg" -ShellType 'powershell' -Cwd ($env:SystemDrive + '\') -TimeoutSec 20
                 }
@@ -799,6 +800,36 @@ Start-Process -FilePath `$bin$argPart
                         $respTxt = [System.Text.Encoding]::UTF8.GetString($buf, 0, $recv.Count)
                         if ($respTxt.Length -gt 1200) { $respTxt = $respTxt.Substring(0, 1200) + '...(truncated)' }
                         return @{ port = $port; tab_id = [string]$targetTab.id; title = [string]$targetTab.title; response = $respTxt }
+                    } finally {
+                        try { $ws.Dispose() } catch { }
+                        try { $cts.Dispose() } catch { }
+                    }
+                }
+                if ($op -eq 'screenshot') {
+                    $tid = if ($Params -and $Params.tab_id) { ([string]$Params.tab_id).Trim() } else { '' }
+                    $allTabs = @(Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 5)
+                    $targetTab = if ($tid) { $allTabs | Where-Object { $_.id -eq $tid } | Select-Object -First 1 } else { $allTabs | Where-Object { $_.type -eq 'page' } | Select-Object -First 1 }
+                    if (-not $targetTab -or -not $targetTab.webSocketDebuggerUrl) { throw 'Khong tim thay tab Chrome co WebSocket CDP.' }
+                    $ws = New-Object System.Net.WebSockets.ClientWebSocket
+                    $cts = New-Object System.Threading.CancellationTokenSource(15000)
+                    try {
+                        $ws.ConnectAsync([Uri]$targetTab.webSocketDebuggerUrl, $cts.Token).Wait()
+                        $reqJson = '{"id":1,"method":"Page.captureScreenshot","params":{"format":"png"}}'
+                        $sendBytes = [System.Text.Encoding]::UTF8.GetBytes($reqJson)
+                        $ws.SendAsync((New-Object System.ArraySegment[byte](,$sendBytes)), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).Wait()
+                        $ms = New-Object System.IO.MemoryStream
+                        $buf = New-Object byte[] 65536
+                        do {
+                            $recv = $ws.ReceiveAsync((New-Object System.ArraySegment[byte](,$buf)), $cts.Token).Result
+                            $ms.Write($buf, 0, $recv.Count)
+                        } while (-not $recv.EndOfMessage)
+                        $obj = ([System.Text.Encoding]::UTF8.GetString($ms.ToArray())) | ConvertFrom-Json
+                        $ms.Dispose()
+                        $pngBytes = [Convert]::FromBase64String([string]$obj.result.data)
+                        $imgOut = Join-Path $InstallDir 'cdp-screen.png'
+                        [System.IO.File]::WriteAllBytes($imgOut, $pngBytes)
+                        Send-DiscordFile $imgOut "chrome-screenshot $NodeName ($($targetTab.title))" | Out-Null
+                        return @{ port = $port; tab_id = [string]$targetTab.id; title = [string]$targetTab.title; bytes = $pngBytes.Length }
                     } finally {
                         try { $ws.Dispose() } catch { }
                         try { $cts.Dispose() } catch { }
@@ -961,6 +992,7 @@ public class WinOpsCU {
   [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 }
 "@
     if (-not ('WinOpsCU' -as [type])) { Add-Type -TypeDefinition $src }
@@ -1021,6 +1053,28 @@ public class WinOpsCU {
             [WinOpsCU]::ShowWindow($w.MainWindowHandle, 9) | Out-Null
             [WinOpsCU]::SetForegroundWindow($w.MainWindowHandle) | Out-Null
             $res.pid = $w.Id; $res.name = $w.ProcessName; $res.title = $w.MainWindowTitle
+        }
+        'bg_click' {
+            $q = ([string]$j.title).Trim()
+            if (-not $q) { throw 'Thieu tham so title.' }
+            $w = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$q*" } | Select-Object -First 1
+            if (-not $w) { throw "Khong tim thay cua so: $q" }
+            $lParam = [IntPtr]((([int]$j.y -band 0xFFFF) -shl 16) -bor ([int]$j.x -band 0xFFFF))
+            [WinOpsCU]::PostMessage($w.MainWindowHandle, 0x0201, [IntPtr]1, $lParam) | Out-Null
+            Start-Sleep -Milliseconds 40
+            [WinOpsCU]::PostMessage($w.MainWindowHandle, 0x0202, [IntPtr]0, $lParam) | Out-Null
+            $res.pid = $w.Id; $res.title = $w.MainWindowTitle; $res.background = $true
+        }
+        'bg_type' {
+            $q = ([string]$j.title).Trim()
+            if (-not $q) { throw 'Thieu tham so title.' }
+            $w = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$q*" } | Select-Object -First 1
+            if (-not $w) { throw "Khong tim thay cua so: $q" }
+            foreach ($ch in ([string]$j.text).ToCharArray()) {
+                [WinOpsCU]::PostMessage($w.MainWindowHandle, 0x0102, [IntPtr][int]$ch, [IntPtr]0) | Out-Null
+                Start-Sleep -Milliseconds 15
+            }
+            $res.pid = $w.Id; $res.title = $w.MainWindowTitle; $res.background = $true
         }
         default { throw "op khong ho tro: $op" }
     }
