@@ -732,6 +732,30 @@ Start-Process -FilePath `$bin$argPart
                 if ($out.Length -gt 1350) { $out = $out.Substring(0, 1350) + "`n...(truncated)" }
                 return @{ log_name = $ln; level = $lv; count = $evts.Count; events = $out }
             }
+            'chrome_devtools' {
+                $op = if ($Params -and $Params.op) { ([string]$Params.op).ToLower() } else { 'list_tabs' }
+                $port = if ($Params -and $Params.port) { [int]$Params.port } else { 9222 }
+                $url = if ($Params -and $Params.url) { ([string]$Params.url).Trim() } else { '' }
+                if ($op -eq 'launch') {
+                    $arg = "--remote-debugging-port=$port --user-data-dir=`"$env:TEMP\winops-chrome-dev`""
+                    if ($url) { $arg += " `"$url`"" }
+                    return Invoke-InteractiveDesktopCommand -Command "chrome $arg" -ShellType 'powershell' -Cwd ($env:SystemDrive + '\') -TimeoutSec 20
+                }
+                if ($op -eq 'version') {
+                    $ver = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/version" -TimeoutSec 5
+                    return @{ port = $port; browser = [string]$ver.Browser; ws_url = [string]$ver.webSocketDebuggerUrl }
+                }
+                if ($op -eq 'open_url') {
+                    if (-not $url) { throw 'Thieu tham so url.' }
+                    $enc = [System.Uri]::EscapeDataString($url)
+                    $tab = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/new?$enc" -Method Put -TimeoutSec 5
+                    return @{ port = $port; id = [string]$tab.id; url = [string]$tab.url; title = [string]$tab.title }
+                }
+                $tabs = @(Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 5 | Select-Object -First 15 | ForEach-Object {
+                    @{ id = [string]$_.id; title = [string]$_.title; url = [string]$_.url }
+                })
+                return @{ port = $port; count = $tabs.Count; tabs = $tabs }
+            }
             default {
                 throw "Action '$Action' khong duoc ho tro."
             }

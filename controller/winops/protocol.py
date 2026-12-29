@@ -30,8 +30,9 @@ READ_ONLY_ACTIONS = frozenset({
     "grep_search",
     "event_logs",
 })
-ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart", "screenshot", "computer_use", "write_file"})
+ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart", "screenshot", "computer_use", "write_file", "chrome_devtools"})
 COMPUTER_USE_OPS = frozenset({"move", "click", "dblclick", "rightclick", "type", "key", "scroll", "screenshot"})
+CHROME_DEVTOOLS_OPS = frozenset({"launch", "list_tabs", "open_url", "version"})
 
 
 class ProtocolError(ValueError):
@@ -167,6 +168,17 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
         clean_params["level"] = level
         if raw.get("max_events") is not None:
             clean_params["max_events"] = max(1, min(20, int(raw["max_events"])))
+    elif action == "chrome_devtools":
+        op = str(raw.get("op") or "list_tabs").strip().lower()
+        if op not in CHROME_DEVTOOLS_OPS:
+            raise ProtocolError(f"chrome_devtools op không hợp lệ: {op!r}")
+        clean_params["op"] = op
+        port = int(raw.get("port") or 9222)
+        if not (1024 <= port <= 65535):
+            raise ProtocolError("port phải trong khoảng 1024..65535.")
+        clean_params["port"] = port
+        if raw.get("url") is not None and str(raw["url"]).strip():
+            clean_params["url"] = str(raw["url"]).strip()[:1000]
     elif raw:
         raise ProtocolError(f"Action {action!r} không nhận tham số bổ sung: {sorted(raw)}")
 

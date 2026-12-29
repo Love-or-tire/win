@@ -290,4 +290,6 @@ def test_mcp_exposes_expected_tools():
         "list_dir",
         "grep_search",
         "get_event_logs",
+        "chrome_devtools",
+        "linux_input",
     }

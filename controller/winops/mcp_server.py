@@ -270,6 +270,70 @@ def get_event_logs(
 
 
 @mcp.tool
+def chrome_devtools(
+    node: str,
+    op: Literal["launch", "list_tabs", "open_url", "version"] = "list_tabs",
+    port: int = 9222,
+    url: str | None = None,
+    timeout_sec: int = 25,
+) -> dict[str, Any]:
+    """Điều khiển Chrome DevTools trên máy Windows: bật remote debugging, xem danh sách tab, mở URL hoặc lấy endpoint."""
+    params: dict[str, Any] = {"op": op, "port": port}
+    if url:
+        params["url"] = url
+    try:
+        return _dispatch(node, "chrome_devtools", params, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
+def linux_input(
+    op: Literal["click", "move", "type", "key"],
+    x: int | None = None,
+    y: int | None = None,
+    text: str | None = None,
+    key: str | None = None,
+    backend: Literal["auto", "xdotool", "ydotool"] = "auto",
+) -> dict[str, Any]:
+    """Gửi thao tác chuột/bàn phím trên desktop Linux qua xdotool hoặc ydotool (hỗ trợ điều khiển cửa sổ Remmina)."""
+    import shutil
+    import subprocess
+
+    tool = backend
+    if tool == "auto":
+        tool = "ydotool" if shutil.which("ydotool") else ("xdotool" if shutil.which("xdotool") else "")
+    if not tool or not shutil.which(tool):
+        return {"error": f"Không tìm thấy xdotool/ydotool trên máy Linux (backend={backend})."}
+
+    if tool == "xdotool":
+        if op == "move" and x is not None and y is not None:
+            cmd = ["xdotool", "mousemove", str(x), str(y)]
+        elif op == "click":
+            cmd = ["xdotool", "mousemove", str(x), str(y), "click", "1"] if (x is not None and y is not None) else ["xdotool", "click", "1"]
+        elif op == "type" and text is not None:
+            cmd = ["xdotool", "type", "--clearmodifiers", text]
+        elif op == "key" and key:
+            cmd = ["xdotool", "key", key]
+        else:
+            return {"error": "Thiếu tham số cho xdotool."}
+    else:
+        if op == "move" and x is not None and y is not None:
+            cmd = ["ydotool", "mousemove", "-a", "-x", str(x), "-y", str(y)]
+        elif op == "click":
+            cmd = ["ydotool", "click", "0xC0"]
+        elif op == "type" and text is not None:
+            cmd = ["ydotool", "type", text]
+        elif op == "key" and key:
+            cmd = ["ydotool", "key", key]
+        else:
+            return {"error": "Thiếu tham số cho ydotool."}
+
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+    return {"ok": proc.returncode == 0, "backend": tool, "cmd": cmd, "stderr": proc.stderr.strip()}
+
+
+@mcp.tool
 def get_task_result(task_id: str) -> dict[str, Any]:
     """Đọc trạng thái và kết quả của một task_id trong SQLite."""
     task = store.get_task(task_id)
