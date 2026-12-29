@@ -303,6 +303,10 @@ try {
         return @{
             node          = $NodeName
             os            = $OsCaption
+            os_version    = $OsVersion
+            arch          = $env:PROCESSOR_ARCHITECTURE
+            user          = [string]$StaticCs.UserName
+            domain        = [string]$StaticCs.Domain
             ip            = Get-LocalIPv4
             cpu_pct       = $cpu
             ram_pct       = $ramPct

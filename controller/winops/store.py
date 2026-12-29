@@ -176,6 +176,11 @@ def _hydrate_node(row: sqlite3.Row) -> dict[str, Any]:
         item["meta"] = json.loads(item["meta"])
     except ValueError:
         item["meta"] = {}
+    m = item["meta"] if isinstance(item["meta"], dict) else {}
+    item["os_version"] = str(m.get("os_version", "") or "")
+    item["arch"] = str(m.get("arch", "") or "")
+    item["user"] = str(m.get("user", "") or "")
+    item["domain"] = str(m.get("domain", "") or "")
     return item
 
 

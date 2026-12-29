@@ -387,6 +387,7 @@ def create_bot(cfg: BotConfig):
             icon = "🟢" if n["online"] else "🔴"
             val = (
                 f"{icon} **{n['status'].upper()}** (cách đây `{n['last_seen_ago_sec']}s`)\n"
+                f"OS: `{n['os_name']} {n.get('os_version','')}` · User: `{n.get('domain','')}\\{n.get('user','')}`\n"
                 f"CPU: `{n['cpu_pct']}%` · RAM: `{n['ram_used_gb']}/{n['ram_total_gb']} GB ({n['ram_pct']}%)` · "
                 f"Disk C: `{n['disk_used_pct']}%`\n"
                 f"IP: `{n['local_ip'] or 'N/A'}` · Uptime: `{n['uptime'] or 'N/A'}` · RDP: `{'Bật' if n['rdp_enabled'] else 'Tắt'}`"

@@ -196,17 +196,41 @@ def nodes() -> None:
     if not rows:
         console.print("[yellow]Chưa có máy Windows nào báo danh trên Discord.[/] Dùng `winops install-cmd` để lấy lệnh cài 1 dòng.")
         return
+    def _short_os(n: dict) -> str:
+        txt = (n.get("os_name") or "").replace("Microsoft Windows", "Win").replace("Enterprise", "Ent").replace("Evaluation", "Eval").replace("Windows", "Win")
+        txt = " ".join(txt.split()).replace("Win ", "Win").strip()
+        ver = n.get("os_version") or ""
+        if ver:
+            txt = f"{txt} ({ver})".strip()
+        return txt[:24] or "N/A"
+
+    def _short_seen(sec: int) -> str:
+        if sec < 60:
+            return f"{sec}s"
+        if sec < 3600:
+            return f"{sec // 60}m"
+        return f"{sec // 3600}h"
+
+    def _short_user(n: dict) -> str:
+        u = n.get("user") or ""
+        if not u:
+            return "N/A"
+        d = n.get("domain") or ""
+        return (f"{d}\\{u}" if d else u)[:30]
+
     table(
         "Máy Windows (tự động đăng ký qua Discord)",
-        ["Tên máy", "Trạng thái", "CPU", "RAM", "Disk C:", "IP cục bộ", "Uptime", "RDP"],
+        ["Tên máy", "Trạng thái", "OS", "User", "IP", "CPU", "RAM", "Disk", "Uptime", "RDP"],
         [
             [
                 n["name"],
-                f"{n['status']} ({n['last_seen_ago_sec']}s trước)",
-                f"{n['cpu_pct']}%",
-                f"{n['ram_used_gb']}/{n['ram_total_gb']} GB ({n['ram_pct']}%)",
-                f"{n['disk_used_pct']}%",
+                f"{n['status']} {_short_seen(n['last_seen_ago_sec'])}",
+                _short_os(n),
+                _short_user(n),
                 n["local_ip"] or "N/A",
+                f"{n['cpu_pct']}%",
+                f"{n['ram_used_gb']}/{n['ram_total_gb']}GB",
+                f"{n['disk_used_pct']}%",
                 n["uptime"] or "N/A",
                 "Bật" if n["rdp_enabled"] else "Tắt",
             ]
