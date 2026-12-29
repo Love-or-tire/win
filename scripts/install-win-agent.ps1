@@ -520,6 +520,63 @@ Start-Process -FilePath `$bin$argPart
         }
     }
 
+    function Send-DiscordFile([string]$FilePath, [string]$Caption) {
+        try {
+            Add-Type -AssemblyName System.Net.Http
+            $client = New-Object System.Net.Http.HttpClient
+            $client.DefaultRequestHeaders.Add('Authorization', "Bot $BotToken")
+            $form = New-Object System.Net.Http.MultipartFormDataContent
+            $sc = New-Object System.Net.Http.StringContent($Caption)
+            $form.Add($sc, 'content')
+            $fc = New-Object System.Net.Http.StreamContent([System.IO.File]::OpenRead($FilePath))
+            $fc.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::Parse('image/png')
+            $form.Add($fc, 'files[0]', [System.IO.Path]::GetFileName($FilePath))
+            $resp = $client.PostAsync("$ApiBase/channels/$ChannelId/messages", $form).Result
+            return $resp.IsSuccessStatusCode
+        } catch { return $false }
+    }
+
+    function Invoke-ComputerUseAction($Params) {
+        $desktopUser = Get-ActiveDesktopUser
+        if (-not $desktopUser) { throw 'Khong co nguoi dung dang dang nhap Desktop de dieu khien.' }
+        $op = if ($Params -and $Params.op) { ([string]$Params.op).ToLower() } else { 'screenshot' }
+        $helper = Join-Path $InstallDir 'winops-cu.ps1'
+        if (-not (Test-Path -LiteralPath $helper)) { throw 'Thieu winops-cu.ps1' }
+        $outFile = Join-Path $InstallDir 'cu-out.json'
+        $imgFile = Join-Path $InstallDir 'cu-screen.png'
+        Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+        if ($op -eq 'screenshot') { Remove-Item -LiteralPath $imgFile -Force -ErrorAction SilentlyContinue }
+        $p = [ordered]@{ op = $op; out = $outFile; img = $imgFile; x = 0; y = 0; text = ''; key = ''; delta = 0 }
+        if ($Params) {
+            if ($Params.x) { $p.x = [int]$Params.x }
+            if ($Params.y) { $p.y = [int]$Params.y }
+            if ($Params.text) { $p.text = [string]$Params.text }
+            if ($Params.key) { $p.key = [string]$Params.key }
+            if ($Params.delta) { $p.delta = [int]$Params.delta }
+        }
+        $payloadJson = $p | ConvertTo-Json -Compress
+        $b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($payloadJson))
+        $cuTask = 'WinOps-CU-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
+        $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+            -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$helper`" -Payload $b64"
+        $prin = New-ScheduledTaskPrincipal -UserId $desktopUser -LogonType Interactive -RunLevel Limited
+        $set  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 30)
+        try {
+            Register-ScheduledTask -TaskName $cuTask -Action $act -Principal $prin -Settings $set -Force | Out-Null
+            Start-ScheduledTask -TaskName $cuTask
+            $deadline = (Get-Date).AddSeconds(20)
+            while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $outFile)) { Start-Sleep -Milliseconds 200 }
+        } finally {
+            try { Unregister-ScheduledTask -TaskName $cuTask -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+        }
+        if (-not (Test-Path -LiteralPath $outFile)) { throw 'Computer-use helper khong tra ket qua.' }
+        $raw = Get-Content -LiteralPath $outFile -Raw | ConvertFrom-Json
+        if ($op -eq 'screenshot' -and (Test-Path -LiteralPath $imgFile)) {
+            Send-DiscordFile $imgFile "screenshot $NodeName" | Out-Null
+        }
+        return @{ op = $op; result = $raw }
+    }
+
     function Invoke-SafeAction([string]$Action, $Params) {
         switch ($Action) {
             'shell' {
@@ -585,6 +642,12 @@ Start-Process -FilePath `$bin$argPart
                     service_status = if ($rdpSvc) { $rdpSvc.Status.ToString() } else { 'not-installed' }
                     remmina_cmd    = if ($primary -ne 'N/A') { "remmina -c rdp://$primary" } else { '' }
                 }
+            }
+            'screenshot' {
+                return Invoke-ComputerUseAction @{ op = 'screenshot' }
+            }
+            'computer_use' {
+                return Invoke-ComputerUseAction $Params
             }
             default {
                 throw "Action '$Action' khong duoc ho tro."
@@ -703,6 +766,68 @@ Start-Process -FilePath `$bin$argPart
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($AgentPath, $agentCode, $utf8NoBom)
 
+$cuHelperPath = Join-Path $InstallDir 'winops-cu.ps1'
+$cuCode = @'
+param([Parameter(Mandatory=$true)][string]$Payload)
+$ErrorActionPreference='Stop'
+$j = ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Payload))) | ConvertFrom-Json
+$res = @{ ok=$true; op=$j.op }
+try {
+    Add-Type -AssemblyName System.Windows.Forms
+    Add-Type -AssemblyName System.Drawing
+    $src = @"
+using System;
+using System.Runtime.InteropServices;
+public class WinOpsCU {
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+}
+"@
+    if (-not ('WinOpsCU' -as [type])) { Add-Type -TypeDefinition $src }
+    $op = ([string]$j.op).ToLower()
+    switch ($op) {
+        'screenshot' {
+            $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $bmp=New-Object System.Drawing.Bitmap($b.Width,$b.Height)
+            $g=[System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size)
+            $bmp.Save([string]$j.img,[System.Drawing.Imaging.ImageFormat]::Png)
+            $g.Dispose(); $bmp.Dispose()
+            $res.width=$b.Width; $res.height=$b.Height; $res.file=[string]$j.img
+        }
+        'move' { [WinOpsCU]::SetCursorPos([int]$j.x,[int]$j.y) | Out-Null }
+        'click' {
+            [WinOpsCU]::SetCursorPos([int]$j.x,[int]$j.y) | Out-Null
+            [WinOpsCU]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+            [WinOpsCU]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+        }
+        'dblclick' {
+            [WinOpsCU]::SetCursorPos([int]$j.x,[int]$j.y) | Out-Null
+            1..2 | ForEach-Object { [WinOpsCU]::mouse_event(2,0,0,0,[UIntPtr]::Zero); [WinOpsCU]::mouse_event(4,0,0,0,[UIntPtr]::Zero); Start-Sleep -Milliseconds 80 }
+        }
+        'rightclick' {
+            [WinOpsCU]::SetCursorPos([int]$j.x,[int]$j.y) | Out-Null
+            [WinOpsCU]::mouse_event(8,0,0,0,[UIntPtr]::Zero)
+            [WinOpsCU]::mouse_event(16,0,0,0,[UIntPtr]::Zero)
+        }
+        'type' {
+            Set-Clipboard -Value ([string]$j.text)
+            Start-Sleep -Milliseconds 150
+            [System.Windows.Forms.SendKeys]::SendWait('^v')
+        }
+        'key' { [System.Windows.Forms.SendKeys]::SendWait([string]$j.key) }
+        'scroll' { [WinOpsCU]::mouse_event(0x0800,0,0,[int]$j.delta,[UIntPtr]::Zero) }
+        default { throw "op khong ho tro: $op" }
+    }
+} catch {
+    $res.ok = $false
+    $res.error = $_.Exception.Message
+}
+$res | ConvertTo-Json -Depth 5 -Compress | Set-Content -LiteralPath ([string]$j.out) -Encoding UTF8
+'@
+[System.IO.File]::WriteAllText($cuHelperPath, $cuCode, $utf8NoBom)
+
 $configObj = [ordered]@{
     node_name         = $NodeName
     bot_token         = $BotToken
@@ -764,13 +889,21 @@ $settings  = New-ScheduledTaskSettingsSet `
     -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -MultipleInstances IgnoreNew
 
+# Go task cu (neu co) de tranh loi: Cannot create a file when that file already exists
+$oldTask = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+if ($oldTask) {
+    try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue } catch { }
+    try { Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue } catch { }
+    Info "Da go Scheduled Task cu '$TaskName' truoc khi dang ky lai."
+}
 Register-ScheduledTask `
     -TaskName $TaskName `
     -Description 'WinOps Discord Agent - tu dong bao danh va nhan lenh dieu khien tu xa qua Discord' `
     -Action $action `
     -Trigger @($triggerBoot, $triggerWatchdog) `
     -Principal $principal `
-    -Settings $settings | Out-Null
+    -Settings $settings `
+    -Force | Out-Null
 
 # ---------- 5. Khoi chay ngay va xac nhan ----------
 Step '5. Khoi chay Agent chay nen'

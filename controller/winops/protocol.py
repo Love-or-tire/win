@@ -26,7 +26,8 @@ READ_ONLY_ACTIONS = frozenset({
     "service_status",
     "rdp_info",
 })
-ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart"})
+ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart", "screenshot", "computer_use"})
+COMPUTER_USE_OPS = frozenset({"move", "click", "dblclick", "rightclick", "type", "key", "scroll", "screenshot"})
 
 
 class ProtocolError(ValueError):
@@ -94,6 +95,21 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
 
         if raw.get("interactive") is not None:
             clean_params["interactive"] = bool(raw.get("interactive"))
+    elif action == "computer_use":
+        op = str(raw.get("op") or "screenshot").strip().lower()
+        if op not in COMPUTER_USE_OPS:
+            raise ProtocolError(f"computer_use op không hợp lệ: {op!r}")
+        clean_params["op"] = op
+        for field in ("x", "y", "delta"):
+            if raw.get(field) is not None:
+                try:
+                    clean_params[field] = int(raw[field])
+                except (TypeError, ValueError) as exc:
+                    raise ProtocolError(f"{field} phải là số nguyên.") from exc
+        if raw.get("text") is not None:
+            clean_params["text"] = str(raw["text"])[:2000]
+        if raw.get("key") is not None:
+            clean_params["key"] = str(raw["key"])[:64]
     elif raw:
         raise ProtocolError(f"Action {action!r} không nhận tham số bổ sung: {sorted(raw)}")
 

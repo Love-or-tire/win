@@ -49,3 +49,18 @@ winops screen <TEN_MAY>
 ```
 
 Mở cửa sổ **Remmina** tới máy Windows để bạn hoặc AI (dùng MCP `computer-use-linux`) thao tác trực tiếp trên cửa sổ đó.
+
+## 4. Computer Use trực tiếp (chuột / bàn phím / màn hình)
+
+```bash
+winops send <TEN_MAY> screenshot
+winops send <TEN_MAY> computer_use --op move --x 600 --y 400
+winops send <TEN_MAY> computer_use --op click --x 600 --y 400
+winops send <TEN_MAY> computer_use --op dblclick --x 600 --y 400
+winops send <TEN_MAY> computer_use --op rightclick --x 600 --y 400
+winops send <TEN_MAY> computer_use --op type --text "hello world"
+winops send <TEN_MAY> computer_use --op key --key "{ENTER}"
+winops send <TEN_MAY> computer_use --op scroll --delta -600
+```
+Ảnh chụp màn hình (`screenshot`) được upload thẳng lên kênh Discord dưới dạng file PNG.
+Lệnh được chạy trong desktop session của user đang đăng nhập (scheduled task tạm, Interactive), nên thao tác trực tiếp được màn hình.

@@ -335,13 +335,19 @@ def shell(
 @app.command()
 def send(
     target: str = typer.Argument(..., help="Tên máy Windows (hoặc 'all')"),
-    action: str = typer.Argument(..., help="shell | ping | health_check | system_info | process_list | service_status | service_restart | rdp_info"),
+    action: str = typer.Argument(..., help="shell | ping | health_check | system_info | process_list | service_status | service_restart | rdp_info | screenshot | computer_use"),
     command: str = typer.Option(None, "--cmd", "-c", help="Lệnh shell cần chạy (cho action 'shell')"),
     shell_type: str = typer.Option("powershell", "--shell", help="powershell hoặc cmd (cho action 'shell')"),
     cwd: str = typer.Option(None, "--cwd", help="Thư mục làm việc (cho action 'shell')"),
     service: str = typer.Option(None, "--service", "-s", help="Tên dịch vụ Windows (cho service_status / service_restart)"),
     top: int = typer.Option(10, "--top", min=1, max=25, help="Số tiến trình (cho process_list)"),
     timeout: int = typer.Option(30, "--timeout", min=5, max=300, help="Thời gian chờ phản hồi (giây)"),
+    op: str = typer.Option(None, "--op", help="computer_use: screenshot|move|click|dblclick|rightclick|type|key|scroll"),
+    x: int = typer.Option(None, "--x", help="Toạ độ X (move/click)"),
+    y: int = typer.Option(None, "--y", help="Toạ độ Y (move/click)"),
+    text: str = typer.Option(None, "--text", help="Văn bản cần gõ (op=type)"),
+    key: str = typer.Option(None, "--key", help="Phím SendKeys, vd {ENTER} (op=key)"),
+    delta: int = typer.Option(None, "--delta", help="Cuộn chuột (op=scroll)"),
 ) -> None:
     """Gửi lệnh điều khiển trực tiếp từ terminal Linux xuống máy Windows qua Discord."""
     params: dict = {}
@@ -359,6 +365,18 @@ def send(
         params["service_name"] = service
     elif action == "process_list":
         params["top"] = top
+    elif action == "computer_use":
+        params["op"] = (op or "screenshot").lower()
+        if x is not None:
+            params["x"] = x
+        if y is not None:
+            params["y"] = y
+        if text is not None:
+            params["text"] = text
+        if key is not None:
+            params["key"] = key
+        if delta is not None:
+            params["delta"] = delta
 
     try:
         with console.status(f"Đang gửi lệnh [cyan]{action}[/] tới [bold]{target}[/] qua Discord..."):

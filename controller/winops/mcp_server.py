@@ -153,6 +153,44 @@ def get_rdp_info(node: str, timeout_sec: int = 25) -> dict[str, Any]:
 
 
 @mcp.tool
+def screenshot(node: str, timeout_sec: int = 35) -> dict[str, Any]:
+    """Chụp màn hình máy Windows (ảnh PNG được đưa lên kênh Discord)."""
+    try:
+        return _dispatch(node, "screenshot", {}, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
+def computer_use(
+    node: str,
+    op: Literal["screenshot", "move", "click", "dblclick", "rightclick", "type", "key", "scroll"] = "screenshot",
+    x: int | None = None,
+    y: int | None = None,
+    text: str | None = None,
+    key: str | None = None,
+    delta: int | None = None,
+    timeout_sec: int = 35,
+) -> dict[str, Any]:
+    """Điều khiển trực tiếp màn hình Windows: move/click/dblclick/rightclick/type/key/scroll/screenshot."""
+    params: dict[str, Any] = {"op": op}
+    if x is not None:
+        params["x"] = x
+    if y is not None:
+        params["y"] = y
+    if text is not None:
+        params["text"] = text
+    if key is not None:
+        params["key"] = key
+    if delta is not None:
+        params["delta"] = delta
+    try:
+        return _dispatch(node, "computer_use", params, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
 def get_task_result(task_id: str) -> dict[str, Any]:
     """Đọc trạng thái và kết quả của một task_id trong SQLite."""
     task = store.get_task(task_id)
