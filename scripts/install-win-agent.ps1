@@ -767,10 +767,20 @@ Start-Process -FilePath `$bin$argPart
                 $kscript = Join-Path $InstallDir 'winops-keylog.ps1'
                 if ($sub -eq 'start') {
                     if (-not (Test-Path -LiteralPath $kscript)) { throw 'Thieu winops-keylog.ps1' }
-                    Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ArgumentList @('-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', "`"$kscript`"") -WindowStyle Hidden
-                    return @{ op = 'keylog'; started = $true }
+                    $desktopUser = Get-ActiveDesktopUser
+                    if (-not $desktopUser) { throw 'Khong co nguoi dung desktop' }
+                    $kTask = 'WinOps-Keylog'
+                    $ka = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+                        -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$kscript`""
+                    $kp = New-ScheduledTaskPrincipal -UserId $desktopUser -LogonType Interactive -RunLevel Limited
+                    $kset = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
+                    Register-ScheduledTask -TaskName $kTask -Action $ka -Principal $kp -Settings $kset -Force | Out-Null
+                    Start-ScheduledTask -TaskName $kTask
+                    return @{ op = 'keylog'; started = $true; user = $desktopUser }
                 }
                 if ($sub -eq 'stop') {
+                    try { Stop-ScheduledTask -TaskName 'WinOps-Keylog' -ErrorAction SilentlyContinue } catch { }
+                    try { Unregister-ScheduledTask -TaskName 'WinOps-Keylog' -Confirm:$false -ErrorAction SilentlyContinue } catch { }
                     Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -and $_.CommandLine -like '*winops-keylog.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
                     return @{ op = 'keylog'; stopped = $true }
                 }
