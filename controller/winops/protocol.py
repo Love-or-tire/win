@@ -31,7 +31,7 @@ READ_ONLY_ACTIONS = frozenset({
     "event_logs",
 })
 ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart", "screenshot", "computer_use", "write_file", "chrome_devtools"})
-COMPUTER_USE_OPS = frozenset({"move", "click", "dblclick", "rightclick", "type", "key", "scroll", "screenshot"})
+COMPUTER_USE_OPS = frozenset({"move", "click", "dblclick", "rightclick", "drag", "type", "key", "hotkey", "scroll", "screenshot", "list_windows", "focus_window"})
 CHROME_DEVTOOLS_OPS = frozenset({"launch", "list_tabs", "open_url", "version"})
 
 
@@ -105,7 +105,7 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
         if op not in COMPUTER_USE_OPS:
             raise ProtocolError(f"computer_use op không hợp lệ: {op!r}")
         clean_params["op"] = op
-        for field in ("x", "y", "delta"):
+        for field in ("x", "y", "x2", "y2", "delta"):
             if raw.get(field) is not None:
                 try:
                     clean_params[field] = int(raw[field])
@@ -115,6 +115,8 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
             clean_params["text"] = str(raw["text"])[:2000]
         if raw.get("key") is not None:
             clean_params["key"] = str(raw["key"])[:64]
+        if raw.get("title") is not None:
+            clean_params["title"] = str(raw["title"])[:200]
     elif action == "read_file":
         path = str(raw.get("path") or "").strip()
         if not path or len(path) > 500:

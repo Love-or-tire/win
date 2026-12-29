@@ -558,12 +558,15 @@ Start-Process -FilePath `$bin$argPart
         $imgFile = Join-Path $InstallDir 'cu-screen.png'
         Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
         if ($op -eq 'screenshot') { Remove-Item -LiteralPath $imgFile -Force -ErrorAction SilentlyContinue }
-        $p = [ordered]@{ op = $op; out = $outFile; img = $imgFile; x = 0; y = 0; text = ''; key = ''; delta = 0 }
+        $p = [ordered]@{ op = $op; out = $outFile; img = $imgFile; x = 0; y = 0; x2 = 0; y2 = 0; text = ''; key = ''; title = ''; delta = 0 }
         if ($Params) {
             if ($Params.x) { $p.x = [int]$Params.x }
             if ($Params.y) { $p.y = [int]$Params.y }
+            if ($Params.x2) { $p.x2 = [int]$Params.x2 }
+            if ($Params.y2) { $p.y2 = [int]$Params.y2 }
             if ($Params.text) { $p.text = [string]$Params.text }
             if ($Params.key) { $p.key = [string]$Params.key }
+            if ($Params.title) { $p.title = [string]$Params.title }
             if ($Params.delta) { $p.delta = [int]$Params.delta }
         }
         $payloadJson = $p | ConvertTo-Json -Compress
@@ -889,6 +892,8 @@ public class WinOpsCU {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int X, int Y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 }
 "@
     if (-not ('WinOpsCU' -as [type])) { Add-Type -TypeDefinition $src }
@@ -918,13 +923,38 @@ public class WinOpsCU {
             [WinOpsCU]::mouse_event(8,0,0,0,[UIntPtr]::Zero)
             [WinOpsCU]::mouse_event(16,0,0,0,[UIntPtr]::Zero)
         }
+        'drag' {
+            [WinOpsCU]::SetCursorPos([int]$j.x,[int]$j.y) | Out-Null
+            Start-Sleep -Milliseconds 60
+            [WinOpsCU]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+            Start-Sleep -Milliseconds 80
+            [WinOpsCU]::SetCursorPos([int]$j.x2,[int]$j.y2) | Out-Null
+            Start-Sleep -Milliseconds 80
+            [WinOpsCU]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+        }
         'type' {
             Set-Clipboard -Value ([string]$j.text)
             Start-Sleep -Milliseconds 150
             [System.Windows.Forms.SendKeys]::SendWait('^v')
         }
         'key' { [System.Windows.Forms.SendKeys]::SendWait([string]$j.key) }
+        'hotkey' { [System.Windows.Forms.SendKeys]::SendWait([string]$j.key) }
         'scroll' { [WinOpsCU]::mouse_event(0x0800,0,0,[int]$j.delta,[UIntPtr]::Zero) }
+        'list_windows' {
+            $wins = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | Select-Object -First 20 | ForEach-Object {
+                @{ pid = $_.Id; name = $_.ProcessName; title = $_.MainWindowTitle }
+            })
+            $res.windows = $wins; $res.count = $wins.Count
+        }
+        'focus_window' {
+            $q = ([string]$j.title).Trim()
+            if (-not $q) { throw 'Thieu tham so title.' }
+            $w = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$q*" } | Select-Object -First 1
+            if (-not $w) { throw "Khong tim thay cua so: $q" }
+            [WinOpsCU]::ShowWindow($w.MainWindowHandle, 9) | Out-Null
+            [WinOpsCU]::SetForegroundWindow($w.MainWindowHandle) | Out-Null
+            $res.pid = $w.Id; $res.name = $w.ProcessName; $res.title = $w.MainWindowTitle
+        }
         default { throw "op khong ho tro: $op" }
     }
 } catch {

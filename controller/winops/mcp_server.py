@@ -164,24 +164,33 @@ def screenshot(node: str, timeout_sec: int = 35) -> dict[str, Any]:
 @mcp.tool
 def computer_use(
     node: str,
-    op: Literal["screenshot", "move", "click", "dblclick", "rightclick", "type", "key", "scroll"] = "screenshot",
+    op: Literal["screenshot", "move", "click", "dblclick", "rightclick", "drag", "type", "key", "hotkey", "scroll", "list_windows", "focus_window"] = "screenshot",
     x: int | None = None,
     y: int | None = None,
+    x2: int | None = None,
+    y2: int | None = None,
     text: str | None = None,
     key: str | None = None,
+    title: str | None = None,
     delta: int | None = None,
     timeout_sec: int = 35,
 ) -> dict[str, Any]:
-    """Điều khiển trực tiếp màn hình Windows: move/click/dblclick/rightclick/type/key/scroll/screenshot."""
+    """Điều khiển trực tiếp màn hình & cửa sổ Windows: move/click/dblclick/rightclick/drag/type/key/hotkey/scroll/screenshot/list_windows/focus_window."""
     params: dict[str, Any] = {"op": op}
     if x is not None:
         params["x"] = x
     if y is not None:
         params["y"] = y
+    if x2 is not None:
+        params["x2"] = x2
+    if y2 is not None:
+        params["y2"] = y2
     if text is not None:
         params["text"] = text
     if key is not None:
         params["key"] = key
+    if title is not None:
+        params["title"] = title
     if delta is not None:
         params["delta"] = delta
     try:
