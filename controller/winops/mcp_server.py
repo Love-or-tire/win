@@ -408,6 +408,31 @@ def download_file(
 
 
 @mcp.tool
+def redteam(
+    node: str,
+    op: Literal["netstat", "local_users", "scheduled_tasks", "wifi_creds", "clipboard", "port_scan", "cred_dump", "persistence", "registry", "arp"],
+    host: str | None = None,
+    ports: str | None = None,
+    name: str | None = None,
+    value: str | None = None,
+    path: str | None = None,
+    sub: str | None = None,
+    text: str | None = None,
+    out: str | None = None,
+    timeout_sec: int = 35,
+) -> dict[str, Any]:
+    """Nhóm action redteam trên Windows: netstat, local_users, scheduled_tasks, wifi_creds, clipboard, port_scan, cred_dump, persistence, registry, arp."""
+    params: dict[str, Any] = {"op": op}
+    for k, v in (("host", host), ("ports", ports), ("name", name), ("value", value), ("path", path), ("sub", sub), ("text", text), ("out", out)):
+        if v is not None:
+            params[k] = v
+    try:
+        return _dispatch(node, "redteam", params, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
 def get_task_result(task_id: str) -> dict[str, Any]:
     """Đọc trạng thái và kết quả của một task_id trong SQLite."""
     task = store.get_task(task_id)

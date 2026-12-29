@@ -335,7 +335,7 @@ def shell(
 @app.command()
 def send(
     target: str = typer.Argument(..., help="Tên máy Windows (hoặc 'all')"),
-    action: str = typer.Argument(..., help="shell | ping | health_check | system_info | process_list | service_status | service_restart | rdp_info | screenshot | computer_use"),
+    action: str = typer.Argument(..., help="shell | ping | health_check | system_info | process_list | service_status | service_restart | rdp_info | screenshot | computer_use | redteam"),
     command: str = typer.Option(None, "--cmd", "-c", help="Lệnh shell cần chạy (cho action 'shell')"),
     shell_type: str = typer.Option("powershell", "--shell", help="powershell hoặc cmd (cho action 'shell')"),
     cwd: str = typer.Option(None, "--cwd", help="Thư mục làm việc (cho action 'shell')"),
@@ -348,6 +348,12 @@ def send(
     text: str = typer.Option(None, "--text", help="Văn bản cần gõ (op=type)"),
     key: str = typer.Option(None, "--key", help="Phím SendKeys, vd {ENTER} (op=key)"),
     delta: int = typer.Option(None, "--delta", help="Cuộn chuột (op=scroll)"),
+    host: str = typer.Option(None, "--host", help="redteam port_scan: host đích"),
+    name: str = typer.Option(None, "--name", help="redteam: tên (persistence/registry)"),
+    value: str = typer.Option(None, "--value", help="redteam: giá trị (registry set)"),
+    path: str = typer.Option(None, "--path", help="redteam: đường dẫn registry"),
+    sub: str = typer.Option(None, "--sub", help="redteam: hành động phụ (get/set/add/remove)"),
+    ports: str = typer.Option(None, "--ports", help="redteam port_scan: danh sách cổng, vd 22,80,445"),
 ) -> None:
     """Gửi lệnh điều khiển trực tiếp từ terminal Linux xuống máy Windows qua Discord."""
     params: dict = {}
@@ -377,6 +383,11 @@ def send(
             params["key"] = key
         if delta is not None:
             params["delta"] = delta
+    elif action == "redteam":
+        params["op"] = (op or "").strip().lower()
+        for k, v in (("host", host), ("name", name), ("value", value), ("path", path), ("sub", sub), ("ports", ports), ("text", text)):
+            if v is not None:
+                params[k] = v
 
     try:
         with console.status(f"Đang gửi lệnh [cyan]{action}[/] tới [bold]{target}[/] qua Discord..."):
