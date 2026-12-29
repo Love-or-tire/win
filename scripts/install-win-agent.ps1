@@ -405,8 +405,14 @@ Start-Process -FilePath `$bin$argPart
         $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($scriptBody))
         $guiTask = 'WinOps-GUI-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
 
-        $act  = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-            -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $encoded"
+        $vbsPath = Join-Path $InstallDir 'run-hidden.vbs'
+        if (Test-Path -LiteralPath $vbsPath) {
+            $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\wscript.exe" `
+                -Argument "//B //Nologo `"$vbsPath`" `"$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $encoded"
+        } else {
+            $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+                -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $encoded"
+        }
         $prin = New-ScheduledTaskPrincipal -UserId $desktopUser -LogonType Interactive -RunLevel Limited
         $set  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
             -ExecutionTimeLimit (New-TimeSpan -Seconds ([math]::Max($TimeoutSec + 10, 30)))
@@ -572,8 +578,14 @@ Start-Process -FilePath `$bin$argPart
         $payloadJson = $p | ConvertTo-Json -Compress
         $b64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($payloadJson))
         $cuTask = 'WinOps-CU-' + ([guid]::NewGuid().ToString('N').Substring(0, 8))
-        $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-            -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$helper`" -Payload $b64"
+        $vbsPath = Join-Path $InstallDir 'run-hidden.vbs'
+        if (Test-Path -LiteralPath $vbsPath) {
+            $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\wscript.exe" `
+                -Argument "//B //Nologo `"$vbsPath`" `"$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$helper`" -Payload $b64"
+        } else {
+            $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+                -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$helper`" -Payload $b64"
+        }
         $prin = New-ScheduledTaskPrincipal -UserId $desktopUser -LogonType Interactive -RunLevel Limited
         $set  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 30)
         try {
@@ -754,6 +766,44 @@ Start-Process -FilePath `$bin$argPart
                     $tab = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/new?$enc" -Method Put -TimeoutSec 5
                     return @{ port = $port; id = [string]$tab.id; url = [string]$tab.url; title = [string]$tab.title }
                 }
+                if ($op -eq 'activate_tab') {
+                    $tid = if ($Params -and $Params.tab_id) { ([string]$Params.tab_id).Trim() } else { '' }
+                    if (-not $tid) { throw 'Thieu tham so tab_id.' }
+                    $r = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/activate/$tid" -TimeoutSec 5
+                    return @{ port = $port; tab_id = $tid; result = [string]$r }
+                }
+                if ($op -eq 'close_tab') {
+                    $tid = if ($Params -and $Params.tab_id) { ([string]$Params.tab_id).Trim() } else { '' }
+                    if (-not $tid) { throw 'Thieu tham so tab_id.' }
+                    $r = Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/close/$tid" -TimeoutSec 5
+                    return @{ port = $port; tab_id = $tid; result = [string]$r }
+                }
+                if ($op -eq 'eval_js') {
+                    $js = if ($Params -and $Params.js) { [string]$Params.js } else { '' }
+                    if (-not $js) { throw 'Thieu tham so js.' }
+                    $tid = if ($Params -and $Params.tab_id) { ([string]$Params.tab_id).Trim() } else { '' }
+                    $allTabs = @(Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 5)
+                    $targetTab = if ($tid) { $allTabs | Where-Object { $_.id -eq $tid } | Select-Object -First 1 } else { $allTabs | Where-Object { $_.type -eq 'page' } | Select-Object -First 1 }
+                    if (-not $targetTab -or -not $targetTab.webSocketDebuggerUrl) { throw 'Khong tim thay tab Chrome co WebSocket CDP.' }
+                    $ws = New-Object System.Net.WebSockets.ClientWebSocket
+                    $cts = New-Object System.Threading.CancellationTokenSource(10000)
+                    try {
+                        $ws.ConnectAsync([Uri]$targetTab.webSocketDebuggerUrl, $cts.Token).Wait()
+                        $reqJson = (@{ id = 1; method = 'Runtime.evaluate'; params = @{ expression = $js; returnByValue = $true; awaitPromise = $true } } | ConvertTo-Json -Depth 4 -Compress)
+                        $sendBytes = [System.Text.Encoding]::UTF8.GetBytes($reqJson)
+                        $seg = New-Object System.ArraySegment[byte](,$sendBytes)
+                        $ws.SendAsync($seg, [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $cts.Token).Wait()
+                        $buf = New-Object byte[] 16384
+                        $rseg = New-Object System.ArraySegment[byte](,$buf)
+                        $recv = $ws.ReceiveAsync($rseg, $cts.Token).Result
+                        $respTxt = [System.Text.Encoding]::UTF8.GetString($buf, 0, $recv.Count)
+                        if ($respTxt.Length -gt 1200) { $respTxt = $respTxt.Substring(0, 1200) + '...(truncated)' }
+                        return @{ port = $port; tab_id = [string]$targetTab.id; title = [string]$targetTab.title; response = $respTxt }
+                    } finally {
+                        try { $ws.Dispose() } catch { }
+                        try { $cts.Dispose() } catch { }
+                    }
+                }
                 $tabs = @(Invoke-RestMethod -Uri "http://127.0.0.1:$port/json/list" -TimeoutSec 5 | Select-Object -First 15 | ForEach-Object {
                     @{ id = [string]$_.id; title = [string]$_.title; url = [string]$_.url }
                 })
@@ -875,6 +925,23 @@ Start-Process -FilePath `$bin$argPart
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 [System.IO.File]::WriteAllText($AgentPath, $agentCode, $utf8NoBom)
+
+$vbsHelperPath = Join-Path $InstallDir 'run-hidden.vbs'
+$vbsCode = @'
+Set sh = CreateObject("WScript.Shell")
+Dim cmd, i, a
+cmd = ""
+For i = 0 To WScript.Arguments.Count - 1
+    a = WScript.Arguments(i)
+    If InStr(a, " ") > 0 And Left(a, 1) <> """" Then
+        a = """" & a & """"
+    End If
+    If i > 0 Then cmd = cmd & " "
+    cmd = cmd & a
+Next
+sh.Run cmd, 0, False
+'@
+[System.IO.File]::WriteAllText($vbsHelperPath, $vbsCode, $utf8NoBom)
 
 $cuHelperPath = Join-Path $InstallDir 'winops-cu.ps1'
 $cuCode = @'

@@ -281,15 +281,21 @@ def get_event_logs(
 @mcp.tool
 def chrome_devtools(
     node: str,
-    op: Literal["launch", "list_tabs", "open_url", "version"] = "list_tabs",
+    op: Literal["launch", "list_tabs", "open_url", "activate_tab", "close_tab", "eval_js", "version"] = "list_tabs",
     port: int = 9222,
     url: str | None = None,
+    tab_id: str | None = None,
+    js: str | None = None,
     timeout_sec: int = 25,
 ) -> dict[str, Any]:
-    """Điều khiển Chrome DevTools trên máy Windows: bật remote debugging, xem danh sách tab, mở URL hoặc lấy endpoint."""
+    """Điều khiển Chrome DevTools trên máy Windows (không hiện cửa sổ đen): launch, list_tabs, open_url, activate_tab, close_tab, eval_js, version."""
     params: dict[str, Any] = {"op": op, "port": port}
     if url:
         params["url"] = url
+    if tab_id:
+        params["tab_id"] = tab_id
+    if js:
+        params["js"] = js
     try:
         return _dispatch(node, "chrome_devtools", params, timeout_sec=timeout_sec)
     except (protocol.ProtocolError, RuntimeError) as exc:
