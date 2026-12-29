@@ -28,6 +28,7 @@ param(
     [Alias('rdp')]
     [switch]$EnableRdp,
     [string]$RdpUser,
+    [switch]$UnattendedUac,
     [switch]$Uninstall
 )
 
@@ -95,6 +96,7 @@ New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 $agentCode = @'
 #Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
 $InstallDir = Join-Path $env:ProgramData 'WinOps'
@@ -413,7 +415,7 @@ Start-Process -FilePath `$bin$argPart
             $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
                 -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $encoded"
         }
-        $prin = New-ScheduledTaskPrincipal -UserId $desktopUser -LogonType Interactive -RunLevel Limited
+        $prin = New-ScheduledTaskPrincipal -UserId $desktopUser -LogonType Interactive -RunLevel Highest
         $set  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
             -ExecutionTimeLimit (New-TimeSpan -Seconds ([math]::Max($TimeoutSec + 10, 30)))
 
@@ -476,7 +478,7 @@ Start-Process -FilePath `$bin$argPart
         $psi.StandardErrorEncoding  = [System.Text.Encoding]::UTF8
 
         if ($shellType -eq 'powershell') {
-            $wrapped = "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; `$OutputEncoding = [System.Text.Encoding]::UTF8; $command"
+            $wrapped = "`$ProgressPreference = 'SilentlyContinue'; [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; `$OutputEncoding = [System.Text.Encoding]::UTF8; $command; if (`$null -ne `$LASTEXITCODE -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }"
             $encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($wrapped))
             $psi.FileName  = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
             $psi.Arguments = "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"
@@ -586,7 +588,7 @@ Start-Process -FilePath `$bin$argPart
             $act = New-ScheduledTaskAction -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
                 -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$helper`" -Payload $b64"
         }
-        $prin = New-ScheduledTaskPrincipal -UserId $desktopUser -LogonType Interactive -RunLevel Limited
+        $prin = New-ScheduledTaskPrincipal -UserId $desktopUser -LogonType Interactive -RunLevel Highest
         $set  = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 30)
         try {
             Register-ScheduledTask -TaskName $cuTask -Action $act -Principal $prin -Settings $set -Force | Out-Null
@@ -1079,9 +1081,14 @@ public class WinOpsCU {
             [WinOpsCU]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
         }
         'type' {
-            Set-Clipboard -Value ([string]$j.text)
-            Start-Sleep -Milliseconds 150
-            [System.Windows.Forms.SendKeys]::SendWait('^v')
+            try {
+                Set-Clipboard -Value ([string]$j.text)
+                Start-Sleep -Milliseconds 150
+                [System.Windows.Forms.SendKeys]::SendWait('^v')
+            } catch {
+                $escaped = ([string]$j.text) -replace '([+^%~(){}\[\]])', '{$1}'
+                [System.Windows.Forms.SendKeys]::SendWait($escaped)
+            }
         }
         'key' { [System.Windows.Forms.SendKeys]::SendWait([string]$j.key) }
         'hotkey' { [System.Windows.Forms.SendKeys]::SendWait([string]$j.key) }
@@ -1146,6 +1153,12 @@ $configObj = [ordered]@{
 icacls.exe $InstallDir /inheritance:r /grant:r "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-18:(OI)(CI)F" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "icacls dat quyen $InstallDir that bai." }
 Info "Da ghi $AgentPath va $ConfigPath (ACL chat)."
+
+if ($UnattendedUac) {
+    Step 'Cau hinh UAC Desktop thuong (UnattendedUac) de thao tac tu xa'
+    Set-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -Name 'PromptOnSecureDesktop' -Value 0 -Type DWord -Force
+    Info 'Da dat PromptOnSecureDesktop = 0.'
+}
 
 # ---------- 3. Bat Remote Desktop (Computer Use) neu truyen -EnableRdp ----------
 if ($EnableRdp) {
