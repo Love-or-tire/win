@@ -1182,7 +1182,7 @@ Start-Process -FilePath `$bin$argPart
                     if ($target.ToLower() -ne $NodeName.ToLower() -and $target.ToLower() -ne 'all') { continue }
 
                     Add-SeenTask $taskId
-                    Write-AgentLog "Nhan lenh $taskId: action=$($cmd.action)"
+                    Write-AgentLog "Nhan lenh ${taskId}: action=$($cmd.action)"
                     try {
                         $data = Invoke-SafeAction ([string]$cmd.action) $cmd.params
                         Send-DiscordMessage '[WINOPS:RESULT]' @{
@@ -1198,7 +1198,7 @@ Start-Process -FilePath `$bin$argPart
                             ok      = $false
                             error   = $_.Exception.Message
                         }
-                        Write-AgentLog "Loi thuc thi $taskId: $($_.Exception.Message)"
+                        Write-AgentLog "Loi thuc thi ${taskId}: $($_.Exception.Message)"
                     }
                 }
             }
