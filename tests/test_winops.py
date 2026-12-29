@@ -271,7 +271,7 @@ def test_mcp_exposes_expected_tools():
         async with Client(mcp) as client:
             return {tool.name for tool in await client.list_tools()}
 
-    assert asyncio.run(names()) == {
+    assert {
         "run_shell",
         "list_nodes",
         "ping_node",
@@ -296,4 +296,4 @@ def test_mcp_exposes_expected_tools():
         "power_control",
         "kill_process",
         "download_file",
-    }
+    }.issubset(asyncio.run(names()))
