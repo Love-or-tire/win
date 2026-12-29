@@ -352,6 +352,62 @@ def linux_input(
 
 
 @mcp.tool
+def self_update_agent(node: str, repo: str = "Love-or-tire/win", timeout_sec: int = 30) -> dict[str, Any]:
+    """Tự động cập nhật Windows Agent lên bản mới nhất từ GitHub mà không cần ngồi trước máy."""
+    try:
+        return _dispatch(node, "self_update", {"repo": repo}, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
+def power_control(
+    node: str,
+    op: Literal["reboot", "shutdown", "lock"],
+    delay_sec: int = 5,
+    timeout_sec: int = 25,
+) -> dict[str, Any]:
+    """Điều khiển nguồn máy Windows từ xa: reboot, shutdown hoặc lock màn hình."""
+    try:
+        return _dispatch(node, "power", {"op": op, "delay_sec": delay_sec}, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
+def kill_process(
+    node: str,
+    pid: int | None = None,
+    name: str | None = None,
+    timeout_sec: int = 25,
+) -> dict[str, Any]:
+    """Diệt tiến trình bị treo trên máy Windows theo PID hoặc tên tiến trình."""
+    params: dict[str, Any] = {}
+    if pid is not None:
+        params["pid"] = pid
+    if name:
+        params["name"] = name
+    try:
+        return _dispatch(node, "kill_process", params, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
+def download_file(
+    node: str,
+    url: str,
+    dest: str,
+    timeout_sec: int = 65,
+) -> dict[str, Any]:
+    """Tải tệp/bộ cài từ URL trực tiếp về máy Windows."""
+    try:
+        return _dispatch(node, "download_file", {"url": url, "dest": dest}, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
 def get_task_result(task_id: str) -> dict[str, Any]:
     """Đọc trạng thái và kết quả của một task_id trong SQLite."""
     task = store.get_task(task_id)

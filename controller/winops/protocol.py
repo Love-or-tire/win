@@ -30,9 +30,10 @@ READ_ONLY_ACTIONS = frozenset({
     "grep_search",
     "event_logs",
 })
-ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart", "screenshot", "computer_use", "write_file", "chrome_devtools"})
+ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart", "screenshot", "computer_use", "write_file", "chrome_devtools", "self_update", "power", "kill_process", "download_file"})
 COMPUTER_USE_OPS = frozenset({"move", "click", "dblclick", "rightclick", "drag", "type", "key", "hotkey", "scroll", "screenshot", "list_windows", "focus_window", "bg_click", "bg_type"})
 CHROME_DEVTOOLS_OPS = frozenset({"launch", "list_tabs", "open_url", "activate_tab", "close_tab", "eval_js", "screenshot", "version"})
+POWER_OPS = frozenset({"reboot", "shutdown", "lock"})
 
 
 class ProtocolError(ValueError):
@@ -187,6 +188,32 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
             clean_params["js"] = str(raw["js"]).strip()[:1200]
         if raw.get("headless") is not None:
             clean_params["headless"] = bool(raw["headless"])
+    elif action == "self_update":
+        if raw.get("repo") is not None and str(raw["repo"]).strip():
+            clean_params["repo"] = str(raw["repo"]).strip()[:100]
+    elif action == "power":
+        op = str(raw.get("op") or "").strip().lower()
+        if op not in POWER_OPS:
+            raise ProtocolError(f"power op không hợp lệ: {op!r}. Hỗ trợ: {', '.join(sorted(POWER_OPS))}")
+        clean_params["op"] = op
+        if raw.get("delay_sec") is not None:
+            clean_params["delay_sec"] = max(0, min(300, int(raw["delay_sec"])))
+    elif action == "kill_process":
+        if raw.get("pid") is not None:
+            clean_params["pid"] = int(raw["pid"])
+        elif raw.get("name") is not None and str(raw["name"]).strip():
+            clean_params["name"] = str(raw["name"]).strip()[:128]
+        else:
+            raise ProtocolError("kill_process cần pid hoặc name.")
+    elif action == "download_file":
+        url = str(raw.get("url") or "").strip()
+        dest = str(raw.get("dest") or "").strip()
+        if not (url.startswith("http://") or url.startswith("https://")) or len(url) > 1000:
+            raise ProtocolError("url không hợp lệ.")
+        if not dest or len(dest) > 500:
+            raise ProtocolError("dest không hợp lệ.")
+        clean_params["url"] = url
+        clean_params["dest"] = dest
     elif raw:
         raise ProtocolError(f"Action {action!r} không nhận tham số bổ sung: {sorted(raw)}")
 

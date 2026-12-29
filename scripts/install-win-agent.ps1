@@ -840,6 +840,53 @@ Start-Process -FilePath `$bin$argPart
                 })
                 return @{ port = $port; count = $tabs.Count; tabs = $tabs }
             }
+            'self_update' {
+                $slug = if ($Params -and $Params.repo) { ([string]$Params.repo).Trim() } else { 'Love-or-tire/win' }
+                $tmpUpd = Join-Path $InstallDir 'winops-update.ps1'
+                Invoke-RestMethod -Uri "https://raw.githubusercontent.com/$slug/main/scripts/install-win-agent.ps1" -OutFile $tmpUpd -TimeoutSec 30
+                Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+                    -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$tmpUpd`" -t `"$BotToken`" -c `"$ChannelId`" -n `"$NodeName`"" `
+                    -WindowStyle Hidden
+                return @{ updating = $true; repo = $slug; node = $NodeName }
+            }
+            'power' {
+                $op = if ($Params -and $Params.op) { ([string]$Params.op).ToLower() } else { '' }
+                $delay = if ($Params -and $null -ne $Params.delay_sec) { [int]$Params.delay_sec } else { 5 }
+                if ($op -eq 'reboot') {
+                    Start-Process -FilePath "$env:SystemRoot\System32\shutdown.exe" -ArgumentList "/r /t $delay /f" -WindowStyle Hidden
+                    return @{ op = 'reboot'; delay_sec = $delay }
+                }
+                if ($op -eq 'shutdown') {
+                    Start-Process -FilePath "$env:SystemRoot\System32\shutdown.exe" -ArgumentList "/s /t $delay /f" -WindowStyle Hidden
+                    return @{ op = 'shutdown'; delay_sec = $delay }
+                }
+                if ($op -eq 'lock') {
+                    return Invoke-InteractiveDesktopCommand -Command 'rundll32.exe user32.dll,LockWorkStation' -ShellType 'powershell' -Cwd ($env:SystemDrive + '\') -TimeoutSec 10
+                }
+                throw "power op khong ho tro: $op"
+            }
+            'kill_process' {
+                if ($Params -and $Params.pid) {
+                    $pidVal = [int]$Params.pid
+                    Stop-Process -Id $pidVal -Force -ErrorAction Stop
+                    return @{ killed = $true; pid = $pidVal }
+                }
+                if ($Params -and $Params.name) {
+                    $pname = ([string]$Params.name).Trim()
+                    $targets = @(Get-Process -Name $pname -ErrorAction Stop)
+                    $targets | Stop-Process -Force -ErrorAction Stop
+                    return @{ killed = $true; name = $pname; count = $targets.Count }
+                }
+                throw 'Thieu pid hoac name.'
+            }
+            'download_file' {
+                $u = ([string]$Params.url).Trim()
+                $d = ([string]$Params.dest).Trim()
+                $parent = Split-Path -Parent $d
+                if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+                Invoke-WebRequest -Uri $u -OutFile $d -UseBasicParsing -TimeoutSec 60
+                return @{ url = $u; dest = $d; bytes = (Get-Item -LiteralPath $d).Length }
+            }
             default {
                 throw "Action '$Action' khong duoc ho tro."
             }

@@ -292,4 +292,8 @@ def test_mcp_exposes_expected_tools():
         "get_event_logs",
         "chrome_devtools",
         "linux_input",
+        "self_update_agent",
+        "power_control",
+        "kill_process",
+        "download_file",
     }
