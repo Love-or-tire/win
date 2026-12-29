@@ -354,6 +354,9 @@ def send(
     path: str = typer.Option(None, "--path", help="redteam: đường dẫn registry"),
     sub: str = typer.Option(None, "--sub", help="redteam: hành động phụ (get/set/add/remove)"),
     ports: str = typer.Option(None, "--ports", help="redteam port_scan: danh sách cổng, vd 22,80,445"),
+    users: str = typer.Option(None, "--users", help="redteam spray: danh sách user, phân cách dấu phẩy"),
+    passwords: str = typer.Option(None, "--passwords", help="redteam spray: danh sách mật khẩu, phân cách dấu phẩy"),
+    delay: int = typer.Option(None, "--delay", help="redteam spray: delay ms giữa các lần thử"),
 ) -> None:
     """Gửi lệnh điều khiển trực tiếp từ terminal Linux xuống máy Windows qua Discord."""
     params: dict = {}
@@ -385,7 +388,7 @@ def send(
             params["delta"] = delta
     elif action == "redteam":
         params["op"] = (op or "").strip().lower()
-        for k, v in (("host", host), ("name", name), ("value", value), ("path", path), ("sub", sub), ("ports", ports), ("text", text)):
+        for k, v in (("host", host), ("name", name), ("value", value), ("path", path), ("sub", sub), ("ports", ports), ("text", text), ("users", users), ("passwords", passwords), ("delay", delay)):
             if v is not None:
                 params[k] = v
 
