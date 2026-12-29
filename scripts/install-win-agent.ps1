@@ -664,6 +664,74 @@ Start-Process -FilePath `$bin$argPart
             'computer_use' {
                 return Invoke-ComputerUseAction $Params
             }
+            'read_file' {
+                $p = ([string]$Params.path).Trim()
+                if (-not $p -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { throw "Khong tim thay tep: $p" }
+                $lines = @(Get-Content -LiteralPath $p -Encoding UTF8)
+                $total = $lines.Count
+                $s = if ($Params.start_line) { [math]::Max(1, [int]$Params.start_line) } else { 1 }
+                $e = if ($Params.end_line) { [math]::Min($total, [int]$Params.end_line) } else { [math]::Min($total, $s + 79) }
+                $slice = if ($total -gt 0 -and $s -le $e) {
+                    for ($i = $s; $i -le $e; $i++) { "${i}: $($lines[$i - 1])" }
+                } else { @() }
+                $txt = ($slice -join "`n")
+                $trunc = $false
+                if ($txt.Length -gt 1350) { $txt = $txt.Substring(0, 1350) + "`n...(truncated)"; $trunc = $true }
+                return @{ path = $p; total_lines = $total; start_line = $s; end_line = $e; content = $txt; truncated = $trunc }
+            }
+            'write_file' {
+                $p = ([string]$Params.path).Trim()
+                if (-not $p) { throw 'Thieu path.' }
+                $parent = Split-Path -Parent $p
+                if ($parent -and -not (Test-Path -LiteralPath $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+                $c = if ($null -ne $Params.content) { [string]$Params.content } else { '' }
+                if ($Params.append -eq $true) {
+                    Add-Content -LiteralPath $p -Value $c -Encoding UTF8 -NoNewline
+                } else {
+                    [System.IO.File]::WriteAllText($p, $c, [System.Text.UTF8Encoding]::new($false))
+                }
+                return @{ path = $p; bytes = (Get-Item -LiteralPath $p).Length; append = ($Params.append -eq $true) }
+            }
+            'list_dir' {
+                $p = ([string]$Params.path).Trim()
+                if (-not $p -or -not (Test-Path -LiteralPath $p -PathType Container)) { throw "Khong tim thay thu muc: $p" }
+                $pat = if ($Params.pattern) { [string]$Params.pattern } else { '*' }
+                $max = if ($Params.max_items) { [math]::Min([math]::Max([int]$Params.max_items, 1), 50) } else { 30 }
+                $items = @(Get-ChildItem -LiteralPath $p -Filter $pat -ErrorAction SilentlyContinue | Select-Object -First $max | ForEach-Object {
+                    @{ name = $_.Name; is_dir = $_.PSIsContainer; size = if ($_.PSIsContainer) { 0 } else { $_.Length } }
+                })
+                return @{ path = $p; count = $items.Count; items = $items }
+            }
+            'grep_search' {
+                $p = ([string]$Params.path).Trim()
+                $q = ([string]$Params.query).Trim()
+                if (-not $p -or -not (Test-Path -LiteralPath $p)) { throw "Khong tim thay duong dan: $p" }
+                $glob = if ($Params.glob) { [string]$Params.glob } else { '*' }
+                $max = if ($Params.max_matches) { [math]::Min([math]::Max([int]$Params.max_matches, 1), 30) } else { 15 }
+                $files = if (Test-Path -LiteralPath $p -PathType Leaf) { @(Get-Item -LiteralPath $p) } else { @(Get-ChildItem -LiteralPath $p -Filter $glob -File -Recurse -ErrorAction SilentlyContinue | Select-Object -First 200) }
+                $hits = @($files | Select-String -Pattern $q -SimpleMatch -ErrorAction SilentlyContinue | Select-Object -First $max | ForEach-Object {
+                    "$($_.Path):$($_.LineNumber): $($_.Line.Trim())"
+                })
+                $out = ($hits -join "`n")
+                if ($out.Length -gt 1350) { $out = $out.Substring(0, 1350) + "`n...(truncated)" }
+                return @{ path = $p; query = $q; count = $hits.Count; matches = $out }
+            }
+            'event_logs' {
+                $ln = if ($Params.log_name) { [string]$Params.log_name } else { 'Application' }
+                $lv = if ($Params.level) { [string]$Params.level } else { 'Error' }
+                $max = if ($Params.max_events) { [math]::Min([math]::Max([int]$Params.max_events, 1), 20) } else { 10 }
+                $filter = @{ LogName = $ln }
+                if ($lv -eq 'Error') { $filter['Level'] = @(1, 2) }
+                elseif ($lv -eq 'Warning') { $filter['Level'] = @(1, 2, 3) }
+                $evts = @(Get-WinEvent -FilterHashtable $filter -MaxEvents $max -ErrorAction SilentlyContinue | ForEach-Object {
+                    $msg = ([string]$_.Message -replace '\s+', ' ').Trim()
+                    if ($msg.Length -gt 140) { $msg = $msg.Substring(0, 140) + '...' }
+                    "[$($_.TimeCreated.ToString('MM-dd HH:mm'))] $($_.ProviderName) ($($_.Id)): $msg"
+                })
+                $out = ($evts -join "`n")
+                if ($out.Length -gt 1350) { $out = $out.Substring(0, 1350) + "`n...(truncated)" }
+                return @{ log_name = $ln; level = $lv; count = $evts.Count; events = $out }
+            }
             default {
                 throw "Action '$Action' khong duoc ho tro."
             }

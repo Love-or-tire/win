@@ -191,6 +191,85 @@ def computer_use(
 
 
 @mcp.tool
+def read_file(
+    node: str,
+    path: str,
+    start_line: int = 1,
+    end_line: int | None = None,
+    timeout_sec: int = 25,
+) -> dict[str, Any]:
+    """Đọc nội dung tệp trên máy Windows (kèm số dòng) để gỡ lỗi và xem mã nguồn như Claude Code CLI."""
+    params: dict[str, Any] = {"path": path, "start_line": start_line}
+    if end_line is not None:
+        params["end_line"] = end_line
+    try:
+        return _dispatch(node, "read_file", params, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
+def write_file(
+    node: str,
+    path: str,
+    content: str,
+    append: bool = False,
+    timeout_sec: int = 25,
+) -> dict[str, Any]:
+    """Ghi hoặc tạo tệp UTF-8 trên máy Windows (dùng append=True để nối tiếp nội dung dài)."""
+    try:
+        return _dispatch(node, "write_file", {"path": path, "content": content, "append": append}, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
+def list_dir(
+    node: str,
+    path: str,
+    pattern: str = "*",
+    max_items: int = 30,
+    timeout_sec: int = 25,
+) -> dict[str, Any]:
+    """Liệt kê tệp và thư mục trên máy Windows."""
+    try:
+        return _dispatch(node, "list_dir", {"path": path, "pattern": pattern, "max_items": max_items}, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
+def grep_search(
+    node: str,
+    path: str,
+    query: str,
+    glob: str = "*",
+    max_matches: int = 15,
+    timeout_sec: int = 30,
+) -> dict[str, Any]:
+    """Tìm kiếm chuỗi trong mã nguồn hoặc tệp log trên máy Windows."""
+    try:
+        return _dispatch(node, "grep_search", {"path": path, "query": query, "glob": glob, "max_matches": max_matches}, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
+def get_event_logs(
+    node: str,
+    log_name: Literal["Application", "System", "Security"] = "Application",
+    level: Literal["Error", "Warning", "All"] = "Error",
+    max_events: int = 10,
+    timeout_sec: int = 25,
+) -> dict[str, Any]:
+    """Đọc Windows Event Log (Application/System/Security) để gỡ lỗi crash, ứng dụng và dịch vụ."""
+    try:
+        return _dispatch(node, "event_logs", {"log_name": log_name, "level": level, "max_events": max_events}, timeout_sec=timeout_sec)
+    except (protocol.ProtocolError, RuntimeError) as exc:
+        return {"error": str(exc)}
+
+
+@mcp.tool
 def get_task_result(task_id: str) -> dict[str, Any]:
     """Đọc trạng thái và kết quả của một task_id trong SQLite."""
     task = store.get_task(task_id)

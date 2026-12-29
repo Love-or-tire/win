@@ -25,8 +25,12 @@ READ_ONLY_ACTIONS = frozenset({
     "process_list",
     "service_status",
     "rdp_info",
+    "read_file",
+    "list_dir",
+    "grep_search",
+    "event_logs",
 })
-ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart", "screenshot", "computer_use"})
+ALLOWED_ACTIONS = READ_ONLY_ACTIONS | frozenset({"shell", "service_restart", "screenshot", "computer_use", "write_file"})
 COMPUTER_USE_OPS = frozenset({"move", "click", "dblclick", "rightclick", "type", "key", "scroll", "screenshot"})
 
 
@@ -110,6 +114,59 @@ def validate_command(target: str, action: str, params: dict[str, Any] | None = N
             clean_params["text"] = str(raw["text"])[:2000]
         if raw.get("key") is not None:
             clean_params["key"] = str(raw["key"])[:64]
+    elif action == "read_file":
+        path = str(raw.get("path") or "").strip()
+        if not path or len(path) > 500:
+            raise ProtocolError("path không hợp lệ.")
+        clean_params["path"] = path
+        if raw.get("start_line") is not None:
+            clean_params["start_line"] = max(1, int(raw["start_line"]))
+        if raw.get("end_line") is not None:
+            clean_params["end_line"] = max(1, int(raw["end_line"]))
+    elif action == "write_file":
+        path = str(raw.get("path") or "").strip()
+        if not path or len(path) > 500:
+            raise ProtocolError("path không hợp lệ.")
+        content = str(raw.get("content") if raw.get("content") is not None else "")
+        if len(content) > 1400:
+            raise ProtocolError("content quá dài cho 1 bản tin Discord (tối đa 1400 ký tự, hãy dùng append=True để ghi nhiều lần).")
+        clean_params["path"] = path
+        clean_params["content"] = content
+        if raw.get("append") is not None:
+            clean_params["append"] = bool(raw["append"])
+    elif action == "list_dir":
+        path = str(raw.get("path") or "").strip()
+        if not path or len(path) > 500:
+            raise ProtocolError("path không hợp lệ.")
+        clean_params["path"] = path
+        if raw.get("pattern") is not None and str(raw["pattern"]).strip():
+            clean_params["pattern"] = str(raw["pattern"]).strip()[:100]
+        if raw.get("max_items") is not None:
+            clean_params["max_items"] = max(1, min(50, int(raw["max_items"])))
+    elif action == "grep_search":
+        path = str(raw.get("path") or "").strip()
+        query = str(raw.get("query") or "").strip()
+        if not path or len(path) > 500:
+            raise ProtocolError("path không hợp lệ.")
+        if not query or len(query) > 200:
+            raise ProtocolError("query không hợp lệ.")
+        clean_params["path"] = path
+        clean_params["query"] = query
+        if raw.get("glob") is not None and str(raw["glob"]).strip():
+            clean_params["glob"] = str(raw["glob"]).strip()[:64]
+        if raw.get("max_matches") is not None:
+            clean_params["max_matches"] = max(1, min(30, int(raw["max_matches"])))
+    elif action == "event_logs":
+        log_name = str(raw.get("log_name") or "Application").strip()
+        if log_name not in ("Application", "System", "Security"):
+            raise ProtocolError("log_name chỉ hỗ trợ: Application, System, Security.")
+        clean_params["log_name"] = log_name
+        level = str(raw.get("level") or "Error").strip()
+        if level not in ("Error", "Warning", "All"):
+            raise ProtocolError("level chỉ hỗ trợ: Error, Warning, All.")
+        clean_params["level"] = level
+        if raw.get("max_events") is not None:
+            clean_params["max_events"] = max(1, min(20, int(raw["max_events"])))
     elif raw:
         raise ProtocolError(f"Action {action!r} không nhận tham số bổ sung: {sorted(raw)}")
 

@@ -285,4 +285,9 @@ def test_mcp_exposes_expected_tools():
         "get_task_result",
         "screenshot",
         "computer_use",
+        "read_file",
+        "write_file",
+        "list_dir",
+        "grep_search",
+        "get_event_logs",
     }
