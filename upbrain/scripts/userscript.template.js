@@ -422,6 +422,43 @@
     return found;
   }
 
+  function attachImageToChat(editor, base64Data, mimeType = 'image/png') {
+    try {
+      const bin = atob(base64Data);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+      const file = new File([bytes], `upbrain-screen-${Date.now()}.png`, { type: mimeType });
+      const dt = new DataTransfer();
+      dt.items.add(file);
+
+      // 1) Thử gán vào input[type="file"] của khung chat (ChatGPT / Claude / Gemini / DeepSeek / Grok...)
+      const fileInput = document.querySelector('input[type="file"]');
+      if (fileInput) {
+        try {
+          fileInput.files = dt.files;
+          fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        } catch {
+          /* thử paste tiếp */
+        }
+      }
+
+      // 2) Thử bắn ClipboardEvent paste trực tiếp vào ô nhập chat
+      if (editor) {
+        const pasteEv = new ClipboardEvent('paste', {
+          bubbles: true,
+          cancelable: true,
+          clipboardData: dt,
+        });
+        editor.dispatchEvent(pasteEv);
+        return true;
+      }
+    } catch {
+      /* bỏ qua nếu trình duyệt chặn */
+    }
+    return false;
+  }
+
   async function processAgentToolCalls() {
     if (!state.autoAgent || agentBusy) return;
     // Chờ AI stream xong hoàn toàn (nút Stop biến mất) trước khi gửi kết quả trả lại
@@ -439,6 +476,7 @@
     agentBusy = true;
     try {
       const results = [];
+      let pendingImage = null;
       for (const call of calls.slice(0, 4)) {
         executedCallHashes.add(call.key);
         agentStepCount += 1;
@@ -446,9 +484,12 @@
         try {
           const res = await httpRequest('POST', '/api/tool', { tool: call.tool, args: call.args }, 60000);
           setBridgeBadge(true);
+          if (res.ok && res.image_base64) {
+            pendingImage = { data: res.image_base64, mime: res.image_mime || 'image/png' };
+          }
           const outText = res.ok ? String(res.text || '(thành công, không có output)') : `LỖI: ${res.error || 'không rõ'}`;
           const clipped = outText.length > 9000 ? outText.slice(0, 9000) + '\n...(đã cắt bớt)' : outText;
-          results.push(`⟦UPBRAIN_RESULT tool="${call.tool}" ok="${Boolean(res.ok)}"⟧\n${clipped}\n⟦/UPBRAIN_RESULT⟧`);
+          results.push(`⟦UPBRAIN_RESULT tool="${call.tool}" ok="${Boolean(res.ok)}"${res.image_base64 ? ' image_attached="true"' : ''}⟧\n${clipped}\n⟦/UPBRAIN_RESULT⟧`);
         } catch (err) {
           setBridgeBadge(false);
           const msg = err && err.message ? err.message : String(err);
@@ -460,13 +501,16 @@
       if (results.length) {
         const editor = currentEditor();
         if (editor) {
+          if (pendingImage) {
+            attachImageToChat(editor, pendingImage.data, pendingImage.mime);
+          }
           const reply =
             results.join('\n\n') +
-            '\nTiếp tục thực hiện yêu cầu của người dùng dựa trên kết quả thật ở trên (nếu cần bước tiếp theo thì in ⟦UPBRAIN_CALL⟧ mới, nếu đã hoàn tất thì báo cáo gọn kết quả).';
+            '\nTiếp tục thực hiện yêu cầu của người dùng dựa trên kết quả thật (và ảnh màn hình đính kèm nếu có) ở trên (nếu cần bước tiếp theo thì in ⟦UPBRAIN_CALL⟧ mới, nếu đã hoàn tất thì báo cáo gọn kết quả).';
           editor.dataset.upbrainInserted = '1';
           setEditorText(editor, reply, true);
-          sendEditor(editor);
-          toast(`Đã trả kết quả ${calls[0].tool} cho AI (${agentStepCount}/${MAX_AGENT_STEPS})`);
+          setTimeout(() => sendEditor(editor), pendingImage ? 700 : 50);
+          toast(`Đã trả kết quả${pendingImage ? ' + ảnh màn hình' : ''} ${calls[0].tool} cho AI (${agentStepCount}/${MAX_AGENT_STEPS})`);
         }
       }
     } finally {

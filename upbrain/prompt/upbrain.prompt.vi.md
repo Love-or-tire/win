@@ -60,8 +60,8 @@ Khi đúng việc, gọi công cụ thay vì đoán.
   Ví dụ thực tế cho bản chat miễn phí:
   - Đọc/sửa file: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_fs","args":{"op":"read","path":"~/project/app.js"}}⟦/UPBRAIN_CALL⟧ hoặc {"tool":"upbrain_fs","args":{"op":"edit","path":"~/project/app.js","find":"old","replace":"new"}}
   - Chạy lệnh/test/git: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_shell","args":{"command":"npm test","cwd":"~/project"}}⟦/UPBRAIN_CALL⟧
-  - Chụp màn hình / click chuột / gõ phím: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_screen","args":{"op":"screenshot"}}⟦/UPBRAIN_CALL⟧ hoặc {"tool":"upbrain_screen","args":{"op":"click","x":500,"y":320}}
-  - Mở & gỡ lỗi Chrome (DOM/Console/Network/JS): ⟦UPBRAIN_CALL⟧{"tool":"upbrain_chrome","args":{"op":"launch","url":"http://localhost:3000"}}⟦/UPBRAIN_CALL⟧ rồi {"tool":"upbrain_chrome","args":{"op":"console_logs"}}
+  - Chụp màn hình / click nền KHÔNG CHIẾM CHUỘT: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_screen","args":{"op":"screenshot"}}⟦/UPBRAIN_CALL⟧ hoặc {"tool":"upbrain_screen","args":{"op":"bg_screenshot","title":"App"}} hoặc {"tool":"upbrain_screen","args":{"op":"bg_click","title":"App","x":500,"y":320}} (ưu tiên bg_click/bg_type/bg_screenshot để không đụng vào con trỏ chuột của người dùng)
+  - Mở & gỡ lỗi Chrome KHÔNG CHIẾM CHUỘT (chạy ngầm/headless hoặc CDP ảo): ⟦UPBRAIN_CALL⟧{"tool":"upbrain_chrome","args":{"op":"launch","headless":true,"url":"http://localhost:3000"}}⟦/UPBRAIN_CALL⟧ rồi dùng op="cdp_click" / "cdp_type" / "click" / "type" / "console_logs" / "network_logs" / "screenshot"
 
 Danh sách 12 công cụ có sẵn trên máy:
 - upbrain_fs: đọc, tạo, ghi đè, nối thêm, sửa từng đoạn (edit find/replace), liệt kê thư mục, tìm kiếm chuỗi (grep), xóa, sao chép hoặc di chuyển tệp trực tiếp ngoài máy.

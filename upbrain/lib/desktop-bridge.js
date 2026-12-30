@@ -369,6 +369,9 @@ public class UpBrainCU {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left; public int Top; public int Right; public int Bottom; }
 }
 "@
 if (-not ('UpBrainCU' -as [type])) { Add-Type -TypeDefinition $src -ReferencedAssemblies 'System.Drawing' }
@@ -388,6 +391,23 @@ switch (([string]$j.op).ToLower()) {
     $bmp.Save([string]$j.out_path, [System.Drawing.Imaging.ImageFormat]::Png)
     $g.Dispose(); $bmp.Dispose()
     $res.width = $b.Width; $res.height = $b.Height; $res.path = [string]$j.out_path
+  }
+  'bg_screenshot' {
+    $q = ([string]$j.title).Trim()
+    $w = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$q*" } | Select-Object -First 1
+    if (-not $w) { throw "Không tìm thấy cửa sổ: $q" }
+    $rc = New-Object UpBrainCU+RECT
+    [UpBrainCU]::GetWindowRect($w.MainWindowHandle, [ref]$rc) | Out-Null
+    $ww = [Math]::Max(1, $rc.Right - $rc.Left)
+    $wh = [Math]::Max(1, $rc.Bottom - $rc.Top)
+    $bmp = New-Object System.Drawing.Bitmap($ww, $wh)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $hdc = $g.GetHdc()
+    [UpBrainCU]::PrintWindow($w.MainWindowHandle, $hdc, 2) | Out-Null
+    $g.ReleaseHdc($hdc)
+    $bmp.Save([string]$j.out_path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $g.Dispose(); $bmp.Dispose()
+    $res.width = $ww; $res.height = $wh; $res.title = $w.MainWindowTitle; $res.path = [string]$j.out_path; $res.background = $true
   }
   'move' { [UpBrainCU]::SetCursorPos([int]$j.x, [int]$j.y) | Out-Null; $res.x = [int]$j.x; $res.y = [int]$j.y }
   'click' {
@@ -636,8 +656,28 @@ function runLinuxScreen(payload) {
       case 'move':
         moveIfNeeded();
         return { ok: true, op, backend: 'xdotool', x: payload.x, y: payload.y };
+      case 'bg_click': {
+        const title = String(payload.title || '').trim();
+        if (title) {
+          const winId = execFileSync('xdotool', ['search', '--name', title], { encoding: 'utf8', timeout: 5000 }).trim().split(/\s+/)[0];
+          if (!winId) throw new Error(`Không tìm thấy cửa sổ Linux: ${title}`);
+          if (payload.x !== undefined && payload.y !== undefined && payload.x !== null && payload.y !== null) {
+            // Lưu vị trí chuột cũ → click vào toạ độ cửa sổ rồi trả chuột về chỗ cũ ngay lập tức (<15ms) để không chiếm chuột người dùng
+            const loc = execFileSync('xdotool', ['getmouselocation', '--shell'], { encoding: 'utf8', timeout: 3000 });
+            const oldX = loc.match(/X=(\d+)/)?.[1];
+            const oldY = loc.match(/Y=(\d+)/)?.[1];
+            execFileSync('xdotool', ['mousemove', '--window', winId, String(Math.round(payload.x)), String(Math.round(payload.y)), 'click', '--window', winId, '1'], { timeout: 5000 });
+            if (oldX && oldY) execFileSync('xdotool', ['mousemove', oldX, oldY], { timeout: 3000 });
+          } else {
+            execFileSync('xdotool', ['click', '--window', winId, '1'], { timeout: 5000 });
+          }
+          return { ok: true, op, backend: 'xdotool', window: winId, background: true };
+        }
+        moveIfNeeded();
+        execFileSync('xdotool', ['click', '1'], { timeout: 5000 });
+        return { ok: true, op, backend: 'xdotool', x: payload.x, y: payload.y };
+      }
       case 'click':
-      case 'bg_click':
         moveIfNeeded();
         execFileSync('xdotool', ['click', '1'], { timeout: 5000 });
         return { ok: true, op, backend: 'xdotool', x: payload.x, y: payload.y };
@@ -664,8 +704,18 @@ function runLinuxScreen(payload) {
         execFileSync('xdotool', ['click', '--repeat', String(steps), btn], { timeout: 5000 });
         return { ok: true, op, backend: 'xdotool', steps, direction: delta < 0 ? 'down' : 'up' };
       }
+      case 'bg_type': {
+        const title = String(payload.title || '').trim();
+        if (title) {
+          const winId = execFileSync('xdotool', ['search', '--name', title], { encoding: 'utf8', timeout: 5000 }).trim().split(/\s+/)[0];
+          if (!winId) throw new Error(`Không tìm thấy cửa sổ Linux: ${title}`);
+          execFileSync('xdotool', ['type', '--window', winId, '--clearmodifiers', '--delay', '12', String(payload.text ?? '')], { timeout: 15_000 });
+          return { ok: true, op, backend: 'xdotool', window: winId, background: true };
+        }
+        execFileSync('xdotool', ['type', '--clearmodifiers', '--delay', '12', String(payload.text ?? '')], { timeout: 15_000 });
+        return { ok: true, op, backend: 'xdotool' };
+      }
       case 'type':
-      case 'bg_type':
         execFileSync('xdotool', ['type', '--clearmodifiers', '--delay', '12', String(payload.text ?? '')], { timeout: 15_000 });
         return { ok: true, op, backend: 'xdotool' };
       case 'key':
@@ -814,7 +864,7 @@ export function executeScreen(args = {}) {
   else if (process.platform === 'darwin') result = runMacScreen(payload);
   else result = runLinuxScreen(payload);
 
-  if (op === 'screenshot' && fs.existsSync(outPath) && args.return_image !== false) {
+  if ((op === 'screenshot' || op === 'bg_screenshot') && fs.existsSync(outPath) && args.return_image !== false) {
     const buf = fs.readFileSync(outPath);
     return {
       text: JSON.stringify(result, null, 2),
@@ -1308,6 +1358,24 @@ export async function executeChrome(args = {}) {
         return { text: JSON.stringify({ tab_id: tab.id, success: res.success }, null, 2) };
       }
 
+      case 'cdp_click': {
+        const x = Number(args.x ?? 0);
+        const y = Number(args.y ?? 0);
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
+        await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+        return { text: JSON.stringify({ ok: true, tab_id: tab.id, op: 'cdp_click', x, y, stole_mouse: false }, null, 2) };
+      }
+
+      case 'cdp_type': {
+        const txt = String(args.text ?? '');
+        await cdp.send('Input.insertText', { text: txt });
+        if (args.submit) {
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+          await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+        }
+        return { text: JSON.stringify({ ok: true, tab_id: tab.id, op: 'cdp_type', length: txt.length, stole_mouse: false }, null, 2) };
+      }
+
       case 'screenshot': {
         await cdp.send('Page.enable');
         const shot = await cdp.send('Page.captureScreenshot', {
@@ -1440,6 +1508,7 @@ export const DESKTOP_TOOLS = [
           enum: [
             'screen_info',
             'screenshot',
+            'bg_screenshot',
             'move',
             'click',
             'dblclick',
@@ -1497,6 +1566,8 @@ export const DESKTOP_TOOLS = [
             'get_dom',
             'click',
             'type',
+            'cdp_click',
+            'cdp_type',
             'console_logs',
             'network_logs',
             'get_cookies',
@@ -1526,6 +1597,8 @@ export const DESKTOP_TOOLS = [
         value: { type: 'string', description: 'Giá trị cookie cho op="set_cookie".' },
         domain: { type: 'string', description: 'Domain cookie cho op="set_cookie".' },
         cookie_path: { type: 'string', description: 'Path cookie cho op="set_cookie" (mặc định "/").' },
+        x: { type: 'number', description: 'Toạ độ X trong viewport trang web khi dùng op="cdp_click" (click ảo không chiếm chuột thật).' },
+        y: { type: 'number', description: 'Toạ độ Y trong viewport trang web khi dùng op="cdp_click".' },
         full_page: { type: 'boolean', description: 'Chụp toàn bộ chiều dài trang khi op="screenshot".' },
         out_path: { type: 'string', description: 'Đường dẫn lưu ảnh PNG khi chụp trang Chrome.' },
         return_image: { type: 'boolean', description: 'Đính kèm ảnh base64 trong kết quả MCP (mặc định true).' },

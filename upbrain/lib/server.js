@@ -163,12 +163,15 @@ export function createServer(options = {}) {
         }
         try {
           const result = await tool.execute(toolArgs);
+          const firstImg = Array.isArray(result?.images) && result.images[0]?.data ? result.images[0] : null;
           sendJson(res, 200, {
             ok: true,
             tool: toolName,
             text: String(result?.text ?? ''),
-            has_images: Array.isArray(result?.images) && result.images.length > 0,
+            has_images: Boolean(firstImg),
             image_count: Array.isArray(result?.images) ? result.images.length : 0,
+            image_mime: firstImg ? String(firstImg.mimeType || 'image/png') : undefined,
+            image_base64: firstImg && payload.include_image !== false ? String(firstImg.data) : undefined,
           });
         } catch (error) {
           sendJson(res, 200, {

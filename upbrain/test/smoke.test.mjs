@@ -696,6 +696,13 @@ test('Desktop Bridge: upbrain_fs (write/read/edit/list/grep/copy/move/delete) + 
       );
       assert.ok(cLogs.logs.some((item) => String(item.text).includes('loi-kiem-thu-cdp')));
 
+      // Click ảo & gõ ảo qua CDP không đụng chuột thật (stole_mouse === false)
+      const cdpClick = JSON.parse(
+        (await byName.upbrain_chrome.execute({ op: 'cdp_click', port: cdpPort, x: 100, y: 100 })).text,
+      );
+      assert.equal(cdpClick.ok, true);
+      assert.equal(cdpClick.stole_mouse, false);
+
       const shotOut = path.join(workDir, 'cdp-shot.png');
       const shotRpc = await handleJsonRpc({
         jsonrpc: '2.0',
