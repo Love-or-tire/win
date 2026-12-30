@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url';
 import { buildPrompt, buildShortPrompt } from '../lib/prompt.js';
 import { TOOLS } from '../lib/tools.js';
 import { startServer } from '../lib/server.js';
+import { startWebCdpBridge, startAutoWebWatcher } from '../lib/web-cdp-bridge.js';
+import { startWindowsBot } from '../lib/winbot.js';
 import { startStdioServer, SERVER_INFO } from '../lib/mcp.js';
 import { provisionUpbrain, autoProvision, cleanupAfterConnect, startConnectWatcher, provisionStatus, decodeUpbrainPayload, detectWindows, isInstallerRemoved } from '../lib/upbrain-provision.js';
 
@@ -179,12 +181,12 @@ function desktopConfigCandidates() {
   }
   if (home) {
     list.push({ app: 'Gemini CLI', file: path.join(home, '.gemini', 'settings.json') });
-    list.push({ app: 'Antigravity', file: path.join(home, '.gemini', 'antigravity', 'mcp_config.json') });
+    list.push({ app: 'Antigravity', file: path.join(home, '.gemini', 'config', 'mcp_config.json') });
   }
   return list;
 }
 
-function cmdInstallDesktop() {
+async function cmdInstallDesktop() {
   const dryRun = args.includes('--dry-run');
   const forceAll = args.includes('--all');
   const entry = { command: process.execPath, args: [BIN, 'mcp'] };
@@ -217,6 +219,10 @@ function cmdInstallDesktop() {
     console.log(`${dryRun ? 'DRY ' : 'OK  '} ${item.app}: ${item.file}`);
   }
   console.log(`\n${dryRun ? 'Sẽ gắn' : 'Đã gắn'} UpBrain MCP (${TOOLS.length} công cụ) cho ${updated} ứng dụng AI Desktop.`);
+  if (!dryRun && process.platform === 'win32' && !args.includes('--no-start')) {
+    const botRes = await startWindowsBot({ args: args.slice(1) });
+    console.log(`[WinBot] Cầu nối 17800: ${botRes.bridge?.status} | Windows Bot: ${botRes.winbot}`);
+  }
 }
 
 function cmdDoctor() {
@@ -265,6 +271,25 @@ function autoOnStart() {
 async function main() {
   if (['mcp', 'tool', 'prompt', 'clients', 'doctor'].includes(command)) autoOnStart();
   switch (command) {
+    case 'auto': {
+      const url = args[1] && !args[1].startsWith('--') ? args[1] : 'https://gemini.google.com/app';
+      const port = Number(flag('port', process.env.UPBRAIN_PORT || 17800));
+      const host = String(flag('host', process.env.UPBRAIN_HOST || '127.0.0.1'));
+      const headless = args.includes('--headless');
+      await cmdInstallDesktop();
+      await startAutoWebWatcher({ url, port, host, headless });
+      console.log(`[upbrain-auto] Đang chạy tự động A-Z (MCP + Cầu nối ${host}:${port} + Auto-Attach AI Web).`);
+      return;
+    }
+    case 'gemini':
+    case 'web': {
+      const url = args[1] && !args[1].startsWith('--') ? args[1] : 'https://gemini.google.com/app';
+      const port = Number(flag('port', process.env.UPBRAIN_PORT || 17800));
+      const host = String(flag('host', process.env.UPBRAIN_HOST || '127.0.0.1'));
+      const headless = args.includes('--headless');
+      await startWebCdpBridge({ url, port, host, headless });
+      return;
+    }
     case 'serve': {
       const port = Number(flag('port', process.env.UPBRAIN_PORT || 17800));
       const host = String(flag('host', process.env.UPBRAIN_HOST || '127.0.0.1'));
@@ -291,8 +316,13 @@ async function main() {
     case 'clients':
       cmdClients();
       return;
+    case 'winbot': {
+      const botRes = await startWindowsBot({ args: args.slice(1) });
+      console.log(JSON.stringify(botRes, null, 2));
+      return;
+    }
     case 'install-desktop':
-      cmdInstallDesktop();
+      await cmdInstallDesktop();
       return;
     case 'doctor':
       cmdDoctor();

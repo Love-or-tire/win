@@ -50,7 +50,9 @@ if (cleanOutput.includes('__PROMPT_')) throw new Error('Còn placeholder trong u
 mkdirSync(path.join(ROOT, 'web'), { recursive: true });
 writeFileSync(path.join(ROOT, 'web', 'upbrain-web.user.js'), output, 'utf8');
 writeFileSync(path.join(ROOT, 'web', 'upbrain-web.clean.user.js'), cleanOutput, 'utf8');
+mkdirSync(path.join(ROOT, 'chrome-extension'), { recursive: true });
+writeFileSync(path.join(ROOT, 'chrome-extension', 'content.js'), output, 'utf8');
 
 console.log(
-  `Đã sinh ${Object.keys(promptFiles).length} tệp prompt, web/upbrain-web.user.js (${output.length} ký tự) và bản thường (${cleanOutput.length} ký tự).`,
+  `Đã sinh ${Object.keys(promptFiles).length} tệp prompt, web/upbrain-web.user.js (${output.length} ký tự), chrome-extension/content.js và bản thường (${cleanOutput.length} ký tự).`,
 );

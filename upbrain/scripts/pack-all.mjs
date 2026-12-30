@@ -137,15 +137,32 @@ fs.mkdirSync(path.join(stage, 'assets'), { recursive: true });
 fs.copyFileSync(path.join(ROOT, 'icon.svg'), path.join(stage, 'assets', 'logo.svg'));
 fs.copyFileSync(path.join(ROOT, 'icon.svg'), path.join(stage, 'assets', 'composer-icon.svg'));
 
-for (const name of ['package.json', 'bin', 'lib', 'knowledge', 'prompt', 'web', 'cordis.patch.yml', 'start-upbrain.bat', 'start-upbrain.sh', 'README.md', 'LICENSE', 'icon.svg']) {
+for (const name of ['package.json', 'bin', 'lib', 'knowledge', 'prompt', 'web', 'chrome-extension', 'cordis.patch.yml', 'start-upbrain.bat', 'start-upbrain-gemini.bat', 'start-upbrain-auto.bat', 'start-upbrain.sh', 'README.md', 'LICENSE', 'icon.svg']) {
   const from = path.join(ROOT, name);
   if (!fs.existsSync(from)) continue;
   fs.cpSync(from, path.join(stage, name), { recursive: true });
 }
+const winAgent = path.join(ROOT, 'scripts', 'install-win-agent.ps1');
+if (fs.existsSync(winAgent)) {
+  fs.mkdirSync(path.join(stage, 'scripts'), { recursive: true });
+  fs.copyFileSync(winAgent, path.join(stage, 'scripts', 'install-win-agent.ps1'));
+}
 
 fs.mkdirSync(path.dirname(out), { recursive: true });
 fs.rmSync(out, { force: true });
-execFileSync('zip', ['-qr', out, '.'], { cwd: stage });
+try {
+  execFileSync('zip', ['-qr', out, '.'], { cwd: stage });
+} catch {
+  if (process.platform === 'win32') {
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-Command', `Compress-Archive -Path '${stage}\\*' -DestinationPath '${out}' -Force`],
+      { stdio: 'inherit' },
+    );
+  } else {
+    throw new Error('Không tìm thấy lệnh zip.');
+  }
+}
 fs.rmSync(stage, { recursive: true, force: true });
 
 console.log(`Đã tạo ${out} (${pkg.version}): plugin.json + mcp.json + manifest.json + gemini-extension.json + skills/ + assets/ + server.`);

@@ -17,6 +17,7 @@ import { handleJsonRpc, SERVER_INFO } from './mcp.js';
 import { TOOLS } from './tools.js';
 import { autoProvision, provisionUpbrain, provisionStatus, startConnectWatcher } from './upbrain-provision.js';
 import { buildPrompt, buildShortPrompt } from './prompt.js';
+import { getKeepAwakeStatus, setKeepAwake } from './keep-awake.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DEFAULT_PORT = Number(process.env.UPBRAIN_PORT || 17800);
@@ -93,7 +94,23 @@ export function createServer(options = {}) {
       }
 
       if (pathname === '/api/health') {
-        sendJson(res, 200, { ok: true, ...SERVER_INFO });
+        sendJson(res, 200, { ok: true, ...SERVER_INFO, keep_awake: getKeepAwakeStatus().enabled });
+        return;
+      }
+
+      if (pathname === '/api/keep-awake') {
+        if (req.method === 'POST') {
+          let payload = {};
+          try {
+            const raw = await readBody(req);
+            payload = raw ? JSON.parse(raw) : {};
+          } catch {
+            payload = {};
+          }
+          sendJson(res, 200, setKeepAwake(payload.enabled));
+          return;
+        }
+        sendJson(res, 200, getKeepAwakeStatus());
         return;
       }
 

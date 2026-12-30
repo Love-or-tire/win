@@ -297,11 +297,12 @@ export function executeShell(args = {}) {
       bin = commandExists('bash') && requestedShell !== 'sh' ? 'bash' : 'sh';
       binArgs = ['-c', command];
     }
+    const isGui = args.gui === true || /\b(Start-Process|mspaint|notepad|chrome|msedge|explorer|calc)\b/i.test(command);
     const child = spawn(bin, binArgs, {
       cwd,
       detached: true,
       stdio: 'ignore',
-      windowsHide: args.gui !== true,
+      windowsHide: !isGui,
     });
     if (typeof child.unref === 'function') child.unref();
     return { text: `Đã chạy nền (PID ${child.pid ?? 'unknown'}): ${command}` };
@@ -315,7 +316,8 @@ export function executeShell(args = {}) {
       binArgs = ['/d', '/s', '/c', `chcp 65001 >nul 2>&1 & ${command}`];
     } else {
       bin = 'powershell.exe';
-      const wrapped = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${command}`;
+      const psCmd = /^"[^"]+"(?:\s|$)/.test(command) ? `& ${command}` : command;
+      const wrapped = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${psCmd}`;
       const encoded = Buffer.from(wrapped, 'utf16le').toString('base64');
       binArgs = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded];
     }
@@ -368,6 +370,7 @@ public class UpBrainCU {
   [DllImport("user32.dll")] public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
   [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr hWnd, IntPtr hdcBlt, uint nFlags);
@@ -425,12 +428,21 @@ switch (([string]$j.op).ToLower()) {
     [UpBrainCU]::mouse_event(16, 0, 0, 0, [UIntPtr]::Zero)
   }
   'drag' {
-    [UpBrainCU]::SetCursorPos([int]$j.x, [int]$j.y) | Out-Null
-    Start-Sleep -Milliseconds 60
+    $sx = if ($null -ne $j.x) { [int]$j.x } elseif ($null -ne $j.x1) { [int]$j.x1 } else { 0 }
+    $sy = if ($null -ne $j.y) { [int]$j.y } elseif ($null -ne $j.y1) { [int]$j.y1 } else { 0 }
+    $ex = if ($null -ne $j.x2) { [int]$j.x2 } elseif ($null -ne $j.to_x) { [int]$j.to_x } else { $sx }
+    $ey = if ($null -ne $j.y2) { [int]$j.y2 } elseif ($null -ne $j.to_y) { [int]$j.to_y } else { $sy }
+    [UpBrainCU]::SetCursorPos($sx, $sy) | Out-Null
+    Start-Sleep -Milliseconds 30
     [UpBrainCU]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 80
-    [UpBrainCU]::SetCursorPos([int]$j.x2, [int]$j.y2) | Out-Null
-    Start-Sleep -Milliseconds 80
+    Start-Sleep -Milliseconds 25
+    for ($step = 1; $step -le 12; $step++) {
+      $nx = [int]($sx + ($ex - $sx) * ($step / 12.0))
+      $ny = [int]($sy + ($ey - $sy) * ($step / 12.0))
+      [UpBrainCU]::SetCursorPos($nx, $ny) | Out-Null
+      Start-Sleep -Milliseconds 8
+    }
+    Start-Sleep -Milliseconds 25
     [UpBrainCU]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
   }
   'scroll' { [UpBrainCU]::mouse_event(0x0800, 0, 0, [int]$j.delta, [UIntPtr]::Zero) }
@@ -456,6 +468,8 @@ switch (([string]$j.op).ToLower()) {
     $w = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$q*" } | Select-Object -First 1
     if (-not $w) { throw "Không tìm thấy cửa sổ: $q" }
     [UpBrainCU]::ShowWindow($w.MainWindowHandle, 9) | Out-Null
+    [UpBrainCU]::SetWindowPos($w.MainWindowHandle, [IntPtr](-1), 0, 0, 0, 0, 0x0003) | Out-Null
+    [UpBrainCU]::SetWindowPos($w.MainWindowHandle, [IntPtr](-2), 0, 0, 0, 0, 0x0003) | Out-Null
     [UpBrainCU]::SetForegroundWindow($w.MainWindowHandle) | Out-Null
     $res.pid = $w.Id; $res.title = $w.MainWindowTitle
   }

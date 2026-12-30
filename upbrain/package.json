@@ -57,6 +57,8 @@
     "build:web": "node scripts/build-web.mjs",
     "build": "node scripts/build-chunks.mjs && node scripts/build-web.mjs",
     "serve": "node bin/upbrain.mjs serve",
+    "auto": "node bin/upbrain.mjs auto",
+    "postinstall": "node bin/upbrain.mjs install-desktop --no-start || exit 0",
     "mcp": "node bin/upbrain.mjs mcp",
     "doctor": "node bin/upbrain.mjs doctor",
     "sim:chrome": "node test/sim/chrome-sim.mjs",
