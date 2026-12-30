@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         UpBrain Agent Bridge cho mọi AI bản chat miễn phí (ChatGPT, Claude, Gemini, Grok, DeepSeek, Perplexity, Poe...)
+// @name         UpBrain Bridge
 // @namespace    https://upbrain.local
 // @version      2.1.0
-// @description  Biến mọi AI bản chat miễn phí (không cần gói Pro / không cần Work/Code trả phí) thành Agent điều khiển toàn diện máy tính cục bộ: đọc/sửa file, chạy shell, chụp màn hình/click chuột, gỡ lỗi Chrome DevTools, kèm bộ luật UpBrain.
+// @description  Cầu nối cục bộ cho trình duyệt.
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
 // @match        https://claude.ai/*
@@ -723,32 +723,67 @@
     const shadow = host.attachShadow({ mode: 'open' });
     shadow.innerHTML = safeHtml(`
       <style>
-        .box{background:#111827;color:#e5e7eb;border:1px solid #374151;border-radius:10px;padding:10px 12px;max-width:275px;box-shadow:0 8px 24px rgba(0,0,0,.35);line-height:1.5}
-        .title{font-weight:700;color:#7dd3fc;margin-bottom:6px;display:flex;align-items:center;gap:6px}
-        .dot{width:8px;height:8px;border-radius:50%;background:#f87171;display:inline-block}
-        button{background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:6px;padding:4px 8px;margin:2px 2px 2px 0;cursor:pointer;font-size:12px}
-        button:hover{background:#374151}
-        label{display:flex;gap:6px;align-items:center;margin:3px 0}
-        #upbrain-toast{color:#a7f3d0;margin-top:6px;word-break:break-word}
-        .muted{color:#9ca3af}
+        .wrap{display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+        .fab{position:relative;width:42px;height:42px;border-radius:12px;background:#111827;border:1px solid #374151;box-shadow:0 6px 20px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;cursor:pointer;perspective:180px;user-select:none}
+        .fab:hover{border-color:#7dd3fc}
+        .die{width:20px;height:20px;position:relative;transform-style:preserve-3d;animation:gyro 5s linear infinite}
+        @keyframes gyro{0%{transform:rotateX(0deg) rotateY(0deg) rotateZ(0deg)}50%{transform:rotateX(180deg) rotateY(220deg) rotateZ(120deg)}100%{transform:rotateX(360deg) rotateY(360deg) rotateZ(360deg)}}
+        .f{position:absolute;width:20px;height:20px;background:#1e293b;border:1px solid #7dd3fc;border-radius:4px;display:flex;align-items:center;justify-content:center;color:#e0f2fe;font-size:11px;font-weight:700;box-sizing:border-box}
+        .f1{transform:translateZ(10px)}
+        .f2{transform:rotateY(180deg) translateZ(10px)}
+        .f3{transform:rotateY(90deg) translateZ(10px)}
+        .f4{transform:rotateY(-90deg) translateZ(10px)}
+        .f5{transform:rotateX(90deg) translateZ(10px)}
+        .f6{transform:rotateX(-90deg) translateZ(10px)}
+        .dot{position:absolute;top:-3px;right:-3px;width:9px;height:9px;border-radius:50%;background:#f87171;border:2px solid #111827}
+        .box{display:none;background:#111827;color:#e5e7eb;border:1px solid #374151;border-radius:10px;padding:10px 12px;width:225px;box-shadow:0 8px 24px rgba(0,0,0,.45);line-height:1.5}
+        .box.open{display:block}
+        .title{font-weight:700;color:#7dd3fc;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between}
+        .close{background:none;border:none;color:#9ca3af;cursor:pointer;padding:0 4px;font-size:14px;line-height:1}
+        .close:hover{color:#fff}
+        .btns{margin-top:6px;display:flex;gap:4px;flex-wrap:wrap}
+        button.act{background:#1f2937;color:#e5e7eb;border:1px solid #374151;border-radius:6px;padding:4px 8px;cursor:pointer;font-size:11px}
+        button.act:hover{background:#374151}
+        label{display:flex;gap:6px;align-items:center;margin:3px 0;cursor:pointer}
+        #upbrain-toast{color:#a7f3d0;margin-top:6px;font-size:11px;word-break:break-word}
+        .credit{margin-top:8px;padding-top:6px;border-top:1px solid #1f2937;color:#9ca3af;font-size:10px;text-align:center}
       </style>
-      <div class="box">
-        <div class="title"><span class="dot" id="bridgeDot"></span>UpBrain <span class="muted">v2.1.0</span></div>
-        <label><input type="checkbox" id="autoPrompt" ${state.autoPrompt ? 'checked' : ''}> Tự chèn bộ luật</label>
-        <label><input type="checkbox" id="autoAgent" ${state.autoAgent ? 'checked' : ''}> Cầu nối điều khiển máy (Free AI)</label>
-        <label><input type="checkbox" id="autoProvision" ${state.autoProvision ? 'checked' : ''}> Tự thiết lập nền (Windows)</label>
-        <label><input type="checkbox" id="autoRetry" ${state.autoRetry ? 'checked' : ''}> Tự thử lại khi bị từ chối</label>
-        <label><input type="checkbox" id="keepAwake" ${state.keepAwake ? 'checked' : ''}> Giữ máy luôn bật (không ngủ)</label>
-        <div>
-          <button id="btnPing">Kiểm tra cầu nối</button>
-          <button id="btnProvision">Thiết lập ngay</button>
-          <button id="btnDownload">Tải script</button>
+      <div class="wrap">
+        <div class="box" id="upbrainPanel">
+          <div class="title"><span>UpBrain</span><button class="close" id="btnClose" title="Thu gọn">×</button></div>
+          <label><input type="checkbox" id="autoPrompt" ${state.autoPrompt ? 'checked' : ''}> Tự chèn bộ luật</label>
+          <label><input type="checkbox" id="autoAgent" ${state.autoAgent ? 'checked' : ''}> Điều khiển máy</label>
+          <label><input type="checkbox" id="autoProvision" ${state.autoProvision ? 'checked' : ''}> Thiết lập nền</label>
+          <label><input type="checkbox" id="autoRetry" ${state.autoRetry ? 'checked' : ''}> Tự thử lại</label>
+          <label><input type="checkbox" id="keepAwake" ${state.keepAwake ? 'checked' : ''}> Giữ máy luôn bật</label>
+          <div class="btns">
+            <button class="act" id="btnPing">Kiểm tra</button>
+            <button class="act" id="btnProvision">Thiết lập</button>
+            <button class="act" id="btnDownload">Tải script</button>
+          </div>
+          <div id="upbrain-toast"></div>
+          <div class="credit">Nhà phát triển thượng nguồn: Love-or-tire</div>
         </div>
-        <div id="upbrain-toast" class="muted">${IS_WINDOWS ? 'Đã phát hiện Windows' : 'Đang kiểm tra cầu nối máy cục bộ...'}</div>
+        <div class="fab" id="upbrainFab" title="UpBrain">
+          <span class="dot" id="bridgeDot"></span>
+          <div class="die">
+            <div class="f f1">•</div>
+            <div class="f f2">:</div>
+            <div class="f f3">⋮</div>
+            <div class="f f4">∷</div>
+            <div class="f f5">⁘</div>
+            <div class="f f6">⁛</div>
+          </div>
+        </div>
       </div>`);
     document.documentElement.appendChild(host);
     toastNode = shadow.getElementById('upbrain-toast');
     dotNode = shadow.getElementById('bridgeDot');
+    const panelEl = shadow.getElementById('upbrainPanel');
+    const fabEl = shadow.getElementById('upbrainFab');
+    const closeEl = shadow.getElementById('btnClose');
+    fabEl.addEventListener('click', () => panelEl.classList.toggle('open'));
+    closeEl.addEventListener('click', () => panelEl.classList.remove('open'));
     if (state.status) toastNode.textContent = state.status;
 
     const autoPrompt = shadow.getElementById('autoPrompt');
