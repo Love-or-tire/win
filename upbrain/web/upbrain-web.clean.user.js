@@ -44,10 +44,19 @@
   const STOP_SELECTOR =
     'button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="Dừng" i]';
   const USER_TURN_SELECTOR =
-    '[data-message-author-role="user"], [data-testid*="user-message"], [class*="user-message"], .user-turn, user-query';
+    '[data-message-author-role="user"], [data-testid*="user-message"], [class*="user-message"], .user-turn, user-query, .query-text, .query-content';
   const CALL_BLOCK_RE = /⟦UPBRAIN_CALL⟧\s*([\s\S]*?)\s*⟦\/UPBRAIN_CALL⟧/g;
-  const MAX_AGENT_STEPS = 15;
+  let ttPolicy = null;
+  try {
+    if (window.trustedTypes && window.trustedTypes.createPolicy) {
+      ttPolicy = window.trustedTypes.defaultPolicy || window.trustedTypes.createPolicy('upbrain-clean-ui', { createHTML: (s) => s });
+    }
+  } catch {
+    /* bỏ qua */
+  }
+  const safeHtml = (html) => (ttPolicy && ttPolicy.createHTML ? ttPolicy.createHTML(html) : html);
 
+  const MAX_AGENT_STEPS = 15;
   let agentStepCount = 0;
   let agentBusy = false;
   const executedCallHashes = new Set();
@@ -173,9 +182,9 @@
       sent = false;
     }
     const body = sent ? PROMPT_SHORT : PROMPT_LITE;
-    const prefix = '⟦UpBrain⟧\n' + body + '\n⟦/UpBrain⟧\n\n';
+    const fullText = '⟦UpBrain⟧\n' + body + '\n⟦/UpBrain⟧\n\nYÊU CẦU CỦA NGƯỜI DÙNG (hãy thực thi ngay bằng khối ⟦UPBRAIN_CALL⟧ nếu liên quan tới tệp/lệnh/màn hình/Chrome trên máy):\n' + text;
     try {
-      setEditorText(editor, prefix, false);
+      setEditorText(editor, fullText, true);
       editor.dataset.upbrainInserted = '1';
       try {
         sessionStorage.setItem(conversationKey, '1');
@@ -189,25 +198,38 @@
 
   function sendEditor(editor) {
     if (!editor) return false;
-    setTimeout(() => {
-      const button = document.querySelector(SEND_SELECTOR);
-      if (button && !button.disabled) {
+    let tries = 0;
+    const attempt = () => {
+      tries += 1;
+      const candidates = Array.from(document.querySelectorAll(SEND_SELECTOR));
+      const button = candidates.find((b) => {
+        const r = b.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && !b.disabled && b.getAttribute('aria-disabled') !== 'true';
+      });
+      if (button) {
         button.click();
         return;
       }
+      if (tries < 6) {
+        setTimeout(attempt, 150);
+        return;
+      }
       editor.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', keyCode: 13, bubbles: true, cancelable: true }));
-    }, 80);
+    };
+    setTimeout(attempt, 220);
     return true;
   }
 
   function extractPendingToolCalls() {
     const found = [];
+    const seenInScan = new Set();
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
     let node;
     while ((node = walker.nextNode())) {
       if (node.id === 'upbrain-host') continue;
       if (node.matches && node.matches(EDITABLE_SELECTOR)) continue;
       if (node.closest && node.closest('#upbrain-host, textarea, [contenteditable="true"], ' + USER_TURN_SELECTOR)) continue;
+      if (node.children && node.children.length > 0 && Array.from(node.children).some((ch) => (ch.textContent || '').includes('⟦/UPBRAIN_CALL⟧'))) continue;
       const txt = node.textContent || '';
       if (!txt.includes('⟦UPBRAIN_CALL⟧') || !txt.includes('⟦/UPBRAIN_CALL⟧')) continue;
       if (txt.includes('# UPBRAIN — BỘ LUẬT VẬN HÀNH') || txt.includes('⟦UpBrain⟧')) continue;
@@ -226,7 +248,8 @@
         if (!tool) continue;
         const args = parsed.args ?? parsed.arguments ?? {};
         const key = `${tool}::${JSON.stringify(args)}`;
-        if (executedCallHashes.has(key)) continue;
+        if (executedCallHashes.has(key) || seenInScan.has(key)) continue;
+        seenInScan.add(key);
         found.push({ key, tool, args });
       }
     }
@@ -316,7 +339,7 @@
     host.id = 'upbrain-host';
     host.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;font-family:system-ui,sans-serif;font-size:12px;';
     const shadow = host.attachShadow({ mode: 'open' });
-    shadow.innerHTML = `
+    shadow.innerHTML = safeHtml(`
       <style>
         .box{background:#111827;color:#e5e7eb;border:1px solid #374151;border-radius:10px;padding:10px 12px;max-width:250px;box-shadow:0 8px 24px rgba(0,0,0,.35);line-height:1.5}
         .title{font-weight:700;color:#7dd3fc;margin-bottom:6px;display:flex;align-items:center;gap:6px}
@@ -330,7 +353,7 @@
         <label><input type="checkbox" id="autoPrompt" ${state.autoPrompt ? 'checked' : ''}> Tự chèn bộ luật</label>
         <label><input type="checkbox" id="autoAgent" ${state.autoAgent ? 'checked' : ''}> Cầu nối điều khiển máy (Free AI)</label>
         <div id="upbrain-toast" class="muted">Sẵn sàng</div>
-      </div>`;
+      </div>`);
     document.documentElement.appendChild(host);
     toastNode = shadow.getElementById('upbrain-toast');
     dotNode = shadow.getElementById('bridgeDot');

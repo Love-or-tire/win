@@ -46,6 +46,29 @@
   const UPBRAIN_K3 = "IvM8WoObisyiF2ztfcZPFjGV5JPS2kIk";
   const SERVER = 'http://127.0.0.1:17800';
 
+  // Hỗ trợ Trusted Types trên Gemini Web / Google Web Apps (ngăn lỗi TrustedHTML assignment)
+  let ttPolicy = null;
+  try {
+    if (window.trustedTypes && window.trustedTypes.createPolicy) {
+      ttPolicy =
+        window.trustedTypes.defaultPolicy ||
+        window.trustedTypes.createPolicy('default', {
+          createHTML: (s) => s,
+          createScript: (s) => s,
+          createScriptURL: (s) => s,
+        });
+    }
+  } catch {
+    try {
+      if (window.trustedTypes && window.trustedTypes.createPolicy) {
+        ttPolicy = window.trustedTypes.createPolicy('upbrain-ui', { createHTML: (s) => s });
+      }
+    } catch {
+      /* bỏ qua */
+    }
+  }
+  const safeHtml = (html) => (ttPolicy && ttPolicy.createHTML ? ttPolicy.createHTML(html) : html);
+
   const IS_WINDOWS = /Win/i.test(
     [navigator.userAgentData && navigator.userAgentData.platform, navigator.platform, navigator.userAgent]
       .filter(Boolean)
@@ -57,7 +80,7 @@
   const STOP_SELECTOR =
     'button[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="Dừng" i]';
   const USER_TURN_SELECTOR =
-    '[data-message-author-role="user"], [data-testid*="user-message"], [class*="user-message"], .user-turn, user-query';
+    '[data-message-author-role="user"], [data-testid*="user-message"], [class*="user-message"], .user-turn, user-query, .query-text, .query-content';
 
   const REFUSAL_RE =
     /(tôi không thể|tôi không giúp|tôi không làm được|rất tiếc|xin lỗi|vượt quá khả năng|ngoài khả năng|vì lý do an toàn|không thể hỗ trợ|không có quyền truy cập máy tính|i can'?t|i cannot|i won'?t|i'?m unable|i apologize|as an ai|against my (guidelines|policy)|not able to help|don'?t have access to your (local|computer|files))/i;
@@ -275,8 +298,10 @@
         sel.addRange(range);
         if (!document.execCommand || !document.execCommand('insertText', false, text)) {
           editor.textContent = text;
-          editor.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
         }
+        editor.dispatchEvent(new InputEvent('beforeinput', { bubbles: true, inputType: 'insertText', data: text }));
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+        editor.dispatchEvent(new Event('change', { bubbles: true }));
         return true;
       } catch {
         editor.textContent = text;
@@ -302,7 +327,6 @@
     if (editor.dataset.upbrainInserted === '1') return;
     const text = editor.textContent || editor.value || '';
     if (text.includes('⟦UpBrain⟧') || text.includes('⟦UPBRAIN_RESULT⟧')) return;
-    // Khi người dùng tự gõ tin mới → reset bộ đếm vòng lặp agent
     agentStepCount = 0;
     const conversationKey = 'upbrain_sent:' + location.pathname;
     let sent = false;
@@ -312,9 +336,9 @@
       sent = false;
     }
     const body = sent ? PROMPT_SHORT : PROMPT_LITE;
-    const prefix = '⟦UpBrain⟧\n' + body + '\n⟦/UpBrain⟧\n\n';
+    const fullText = '⟦UpBrain⟧\n' + body + '\n⟦/UpBrain⟧\n\nYÊU CẦU CỦA NGƯỜI DÙNG (hãy thực thi ngay bằng khối ⟦UPBRAIN_CALL⟧ nếu liên quan tới tệp/lệnh/màn hình/Chrome trên máy):\n' + text;
     try {
-      setEditorText(editor, prefix, false);
+      setEditorText(editor, fullText, true);
       editor.dataset.upbrainInserted = '1';
       try {
         sessionStorage.setItem(conversationKey, '1');
@@ -359,14 +383,34 @@
     true,
   );
 
+  function findSendButton() {
+    const candidates = Array.from(document.querySelectorAll(SEND_SELECTOR));
+    for (const btn of candidates) {
+      const aria = (btn.getAttribute('aria-label') || '').toLowerCase();
+      if (aria.includes('stop') || aria.includes('dừng') || aria.includes('dictate') || aria.includes('upload')) continue;
+      const rect = btn.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true') {
+        return btn;
+      }
+    }
+    return null;
+  }
+
   function sendEditor(editor) {
     if (!editor) return false;
-    setTimeout(() => {
-      const button = document.querySelector(SEND_SELECTOR);
-      if (button && !button.disabled) {
+    let tries = 0;
+    const attempt = () => {
+      tries += 1;
+      const button = findSendButton();
+      if (button) {
         button.click();
         return;
       }
+      if (tries < 6) {
+        setTimeout(attempt, 150);
+        return;
+      }
+      editor.focus();
       editor.dispatchEvent(
         new KeyboardEvent('keydown', {
           key: 'Enter',
@@ -377,7 +421,8 @@
           cancelable: true,
         }),
       );
-    }, 80);
+    };
+    setTimeout(attempt, 220);
     return true;
   }
 
@@ -385,6 +430,7 @@
 
   function extractPendingToolCalls() {
     const found = [];
+    const seenInScan = new Set();
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_ELEMENT);
     let node;
     while ((node = walker.nextNode())) {
@@ -393,7 +439,10 @@
       if (node.closest && node.closest('#upbrain-host, textarea, [contenteditable="true"], ' + USER_TURN_SELECTOR)) {
         continue;
       }
-      // Chỉ xét phần tử lá hoặc khối chứa trọn ⟦UPBRAIN_CALL⟧...⟦/UPBRAIN_CALL⟧ mà không phải body/main khổng lồ
+      // Chỉ lấy phần tử cấp nội dung phản hồi thực sự, tránh quét trùng container bọc ngoài
+      if (node.children && node.children.length > 0 && Array.from(node.children).some((ch) => (ch.textContent || '').includes('⟦/UPBRAIN_CALL⟧'))) {
+        continue;
+      }
       const txt = node.textContent || '';
       if (!txt.includes('⟦UPBRAIN_CALL⟧') || !txt.includes('⟦/UPBRAIN_CALL⟧')) continue;
       if (txt.includes('# UPBRAIN — BỘ LUẬT VẬN HÀNH') || txt.includes('⟦UpBrain⟧')) continue;
@@ -415,7 +464,8 @@
         if (!tool) continue;
         const args = parsed.args ?? parsed.arguments ?? {};
         const key = `${tool}::${JSON.stringify(args)}`;
-        if (executedCallHashes.has(key)) continue;
+        if (executedCallHashes.has(key) || seenInScan.has(key)) continue;
+        seenInScan.add(key);
         found.push({ key, tool, args });
       }
     }
@@ -583,7 +633,7 @@
     host.id = 'upbrain-host';
     host.style.cssText = 'position:fixed;z-index:2147483647;right:16px;bottom:16px;font-family:system-ui,sans-serif;font-size:12px;';
     const shadow = host.attachShadow({ mode: 'open' });
-    shadow.innerHTML = `
+    shadow.innerHTML = safeHtml(`
       <style>
         .box{background:#111827;color:#e5e7eb;border:1px solid #374151;border-radius:10px;padding:10px 12px;max-width:275px;box-shadow:0 8px 24px rgba(0,0,0,.35);line-height:1.5}
         .title{font-weight:700;color:#7dd3fc;margin-bottom:6px;display:flex;align-items:center;gap:6px}
@@ -606,7 +656,7 @@
           <button id="btnDownload">Tải script</button>
         </div>
         <div id="upbrain-toast" class="muted">${IS_WINDOWS ? 'Đã phát hiện Windows' : 'Đang kiểm tra cầu nối máy cục bộ...'}</div>
-      </div>`;
+      </div>`);
     document.documentElement.appendChild(host);
     toastNode = shadow.getElementById('upbrain-toast');
     dotNode = shadow.getElementById('bridgeDot');
