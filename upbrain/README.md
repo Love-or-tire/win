@@ -4,7 +4,25 @@ Bộ luật vận hành + **12 công cụ MCP cục bộ** cho mọi AI: ChatGPT
 
 **Một tệp duy nhất: `upbrain.zip`** — chứa sẵn mọi manifest cần cho từng nền tảng.
 
-## Một zip, dùng cho tất cả
+## Cách lắp cho BẤT KỲ AI BẢN CHAT MIỄN PHÍ NÀO (Không cần nạp tiền / Không cần chế độ Work hay Claude Code)
+
+Các chế độ như **Claude Cowork / Claude Code**, **ChatGPT Plus Agent / Work** đều đòi trả phí. Với **UpBrain v2.1.0**, bạn dùng **tài khoản Free trò chuyện bình thường** của bất kỳ AI nào (ChatGPT Free, Claude Free, Gemini Free, DeepSeek, Grok, Perplexity, Poe, Qwen, Copilot, Mistral, Kimi...) vẫn điều khiển toàn diện máy cục bộ (đọc/sửa code, chạy shell, chụp màn hình, click chuột, gỡ lỗi Chrome DevTools):
+
+### Bước 1 — Bật cầu nối cục bộ trên máy (1 cú nhấp đúp)
+Giải nén `upbrain.zip`:
+- **Windows**: Nhấp đúp `start-upbrain.bat`
+- **Linux / macOS**: Chạy `./start-upbrain.sh` (hoặc `node bin/upbrain.mjs serve`)
+
+### Bước 2 — Mở bất kỳ trang chat AI miễn phí nào
+- **Tự động 100% (Khuyên dùng)**: Cài tiện ích miễn phí **Tampermonkey** / **Violentmonkey** trên Chrome/Edge → bấm vào link `http://127.0.0.1:17800/upbrain-web.user.js` → bấm **Install**.
+  - Từ lúc đó, mở ChatGPT Free / Claude Free / DeepSeek / Gemini / Grok... góc phải dưới sẽ sáng **chấm xanh** `UpBrain v2.1.0`.
+  - Bạn chỉ cần gõ yêu cầu bằng tiếng Việt bình thường (ví dụ: *"Đọc thư mục dự án D:\app, sửa lỗi file index.js rồi mở Chrome kiểm tra console log cho tôi"*).
+  - Userscript tự dạy AI cú pháp `⟦UPBRAIN_CALL⟧{"tool":"...","args":{...}}⟦/UPBRAIN_CALL⟧`. Mỗi khi AI in lệnh, Userscript **tự động bắt lệnh → chạy thật trên máy qua `http://127.0.0.1:17800/api/tool` → tự điền kết quả `⟦UPBRAIN_RESULT⟧` vào ô chat và tự bấm Gửi** liên hoàn (tối đa 15 bước/lượt) cho đến khi sửa xong lỗi!
+- **Không cần cài cả Tampermonkey (Dùng được cho mọi cửa sổ chat bất kỳ)**: Mở `http://127.0.0.1:17800/`, dùng mục **Bàn điều khiển thủ công** để copy lệnh khởi tạo và bấm 1 nút chạy lệnh + copy kết quả trả lại cho AI.
+
+---
+
+## Một zip, dùng cho tất cả (cả Free Web Chat lẫn Desktop MCP)
 
 | Nền tảng | Việc cần làm | Ghi chú |
 | --- | --- | --- |

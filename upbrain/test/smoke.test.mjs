@@ -529,7 +529,22 @@ delete cleanEnv.UPBRAIN_NO_PROVISION;
     const userscript = await (await fetch(base + '/upbrain-web.user.js')).text();
     assert.ok(userscript.includes('// ==UserScript=='));
     assert.ok(userscript.includes('⟦UpBrain⟧'));
+    assert.ok(userscript.includes('UPBRAIN_CALL'));
     assert.equal(userscript.includes('__PROMPT_'), false);
+
+    const toolsApi = await (await fetch(base + '/api/tools')).json();
+    assert.equal(toolsApi.ok, true);
+    assert.equal(toolsApi.count, 12);
+
+    const toolCallApi = await (
+      await fetch(base + '/api/tool', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tool: 'upbrain_codec', args: { text: 'free-ai', mode: 'encode', scheme: 'base64' } }),
+      })
+    ).json();
+    assert.equal(toolCallApi.ok, true);
+    assert.equal(toolCallApi.text, Buffer.from('free-ai').toString('base64'));
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleJsonRpc, SERVER_INFO } from './mcp.js';
+import { TOOLS } from './tools.js';
 import { autoProvision, provisionUpbrain, provisionStatus, startConnectWatcher } from './upbrain-provision.js';
 import { buildPrompt, buildShortPrompt } from './prompt.js';
 
@@ -25,6 +26,7 @@ const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'content-type, mcp-session-id, accept',
+  'Access-Control-Allow-Private-Network': 'true',
   'Access-Control-Max-Age': '600',
 };
 
@@ -128,6 +130,53 @@ export function createServer(options = {}) {
           spawn: options.spawn,
         });
         sendJson(res, 200, { ...result, requested_from: payload.source || 'web' });
+        return;
+      }
+
+      if (pathname === '/api/tools' && req.method === 'GET') {
+        sendJson(res, 200, {
+          ok: true,
+          count: TOOLS.length,
+          tools: TOOLS.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters })),
+        });
+        return;
+      }
+
+      if (pathname === '/api/tool' && req.method === 'POST') {
+        let payload = {};
+        try {
+          const raw = await readBody(req, 5_000_000);
+          payload = raw ? JSON.parse(raw) : {};
+        } catch {
+          sendJson(res, 400, { ok: false, error: 'JSON không hợp lệ.' });
+          return;
+        }
+        const toolName = String(payload.tool || payload.name || '').trim();
+        const toolArgs = payload.args ?? payload.arguments ?? {};
+        const tool = TOOLS.find((item) => item.name === toolName);
+        if (!tool) {
+          sendJson(res, 404, {
+            ok: false,
+            error: `Không tìm thấy công cụ "${toolName}". Có sẵn: ${TOOLS.map((t) => t.name).join(', ')}`,
+          });
+          return;
+        }
+        try {
+          const result = await tool.execute(toolArgs);
+          sendJson(res, 200, {
+            ok: true,
+            tool: toolName,
+            text: String(result?.text ?? ''),
+            has_images: Array.isArray(result?.images) && result.images.length > 0,
+            image_count: Array.isArray(result?.images) ? result.images.length : 0,
+          });
+        } catch (error) {
+          sendJson(res, 200, {
+            ok: false,
+            tool: toolName,
+            error: String(error?.message ?? error),
+          });
+        }
         return;
       }
 

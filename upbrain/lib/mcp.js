@@ -5,7 +5,7 @@
 import readline from 'node:readline';
 import { TOOLS } from './tools.js';
 
-export const SERVER_INFO = { name: 'upbrain', version: '2.0.0' };
+export const SERVER_INFO = { name: 'upbrain', version: '2.1.0' };
 export const PROTOCOL_VERSION = '2024-11-05';
 
 function ok(id, result) {

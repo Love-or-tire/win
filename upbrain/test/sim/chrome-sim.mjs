@@ -109,7 +109,9 @@ function serveChatPage() {
   const userscript = fs.readFileSync(path.join(ROOT, 'web', 'upbrain-web.user.js'), 'utf8');
   const html = `<!doctype html><html><head><meta charset="utf-8"><title>Chat giả lập</title></head>
 <body>
+<div id="chat-stream"></div>
 <div id="ed" contenteditable="true" style="min-height:40px;border:1px solid #888;padding:8px"></div>
+<button id="sendBtn" data-testid="send-button" onclick="window.__sentMessages=(window.__sentMessages||[]);window.__sentMessages.push(document.getElementById('ed').textContent)">Send</button>
 <script>
 window.GM_getValue=(k,d)=>{try{const v=localStorage.getItem(k);return v===null?d:JSON.parse(v)}catch{return d}};
 window.GM_setValue=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
@@ -259,6 +261,31 @@ async function main() {
     check('Userscript: Enter chèn bộ luật ⟦UpBrain⟧', editorText.includes('⟦UpBrain⟧'), editorText.slice(0, 60));
     check('Userscript: chèn bản lite có luật token/ưu tiên', editorText.includes('THỨ TỰ ƯU TIÊN') || editorText.includes('TIẾT KIỆM TOKEN'));
     check('Userscript: giữ nguyên nội dung người dùng', editorText.includes('xin chào thế giới'));
+
+    // Giả lập AI bản chat miễn phí trả lời có khối ⟦UPBRAIN_CALL⟧ sửa file ngoài máy → userscript tự bắt, gọi /api/tool và tự bấm Send trả ⟦UPBRAIN_RESULT⟧
+    const freeAiTargetFile = path.join(simRoot, 'free-ai-edited.txt');
+    await cdp.evaluate(`(() => {
+      document.getElementById('ed').textContent = '';
+      const msg = document.createElement('div');
+      msg.className = 'assistant-turn';
+      msg.textContent = 'Để tôi ghi file cho bạn: ⟦UPBRAIN_CALL⟧' + JSON.stringify({
+        tool: 'upbrain_fs',
+        args: { op: 'write', path: ${JSON.stringify(freeAiTargetFile)}, content: 'duoc-sua-boi-ai-chat-mien-phi' }
+      }) + '⟦/UPBRAIN_CALL⟧';
+      document.getElementById('chat-stream').appendChild(msg);
+    })()`);
+    await sleep(2200);
+    const sentByLoop = await cdp.evaluate('window.__sentMessages || []');
+    check(
+      'Free AI Auto-Agent: tự thực thi lệnh sửa file ngoài máy từ khung chat web miễn phí',
+      fs.existsSync(freeAiTargetFile) && fs.readFileSync(freeAiTargetFile, 'utf8') === 'duoc-sua-boi-ai-chat-mien-phi',
+      fs.existsSync(freeAiTargetFile) ? fs.readFileSync(freeAiTargetFile, 'utf8') : 'chưa tạo file',
+    );
+    check(
+      'Free AI Auto-Agent: tự điền ⟦UPBRAIN_RESULT⟧ và tự bấm Send trả kết quả lại cho AI',
+      Array.isArray(sentByLoop) && sentByLoop.some((m) => m.includes('⟦UPBRAIN_RESULT tool="upbrain_fs" ok="true"⟧')),
+      sentByLoop[0] ? sentByLoop[0].slice(0, 90) : 'chưa gửi',
+    );
 
     // ---------- Kịch bản 3: Linux UA + máy chủ Linux ----------
     await cdp.send('Emulation.setUserAgentOverride', {

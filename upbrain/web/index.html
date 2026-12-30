@@ -77,9 +77,21 @@
     <h2>Cài vào chat web</h2>
     <p>Userscript cho ChatGPT / Claude / Gemini / Grok / Antigravity: <a id="userscriptLink" href="/upbrain-web.user.js">upbrain-web.user.js</a> (mở bằng Tampermonkey/Violentmonkey). Script tự chèn bộ luật và tự thiết lập thành phần nền khi phát hiện Windows.</p>
     <div class="row">
-      <button id="btnUserscript">Mở userscript để cài</button>
+      <button id="btnUserscript" class="primary">1. Cài Userscript tự động cho mọi AI Web miễn phí</button>
       <span class="muted" id="copyInstall"></span>
     </div>
+  </section>
+
+  <section>
+    <h2>Bàn điều khiển thủ công cho mọi App Chat miễn phí (không cần cả Tampermonkey / không cần gói Pro)</h2>
+    <p class="muted">Dùng được cho <b>bất kỳ cửa sổ chat AI miễn phí nào</b> (kể cả app Zalo, Messenger, ChatGPT Free, Claude Free, DeepSeek, Gemini, Grok... không cài được plugin): Bấm <b>1. Chép lệnh khởi tạo vào chat AI</b> → dán vào khung chat AI → khi AI in khối <code>⟦UPBRAIN_CALL⟧...⟦/UPBRAIN_CALL⟧</code>, dán câu trả lời của AI vào ô dưới rồi bấm <b>2. Chạy trên máy &amp; Chép kết quả trả lại AI</b>.</p>
+    <div class="row" style="margin-bottom:8px">
+      <button id="btnCopyBoot" class="primary">1. Chép lệnh khởi tạo Agent (dán mở đầu cho AI Free)</button>
+      <button id="btnRunRelay" class="primary">2. Chạy lệnh AI vừa in &amp; Chép kết quả trả lại</button>
+      <span id="relayNote" class="ok"></span>
+    </div>
+    <textarea id="relayBox" placeholder='Dán câu trả lời của AI có chứa ⟦UPBRAIN_CALL⟧{"tool":"upbrain_fs","args":{...}}⟦/UPBRAIN_CALL⟧ vào đây...' spellcheck="false" style="min-height:130px"></textarea>
+    <textarea id="relayOut" placeholder="Kết quả ⟦UPBRAIN_RESULT⟧ thực thi thật trên máy sẽ hiện ở đây (và tự copy vào Clipboard để bạn Ctrl+V trả lại cho AI)..." spellcheck="false" style="min-height:130px;margin-top:8px"></textarea>
   </section>
 </main>
 <script>
@@ -165,6 +177,55 @@ $('btnDownload').addEventListener('click', () => {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 });
 $('btnUserscript').addEventListener('click', () => window.open('/upbrain-web.user.js', '_blank'));
+
+$('btnCopyBoot').addEventListener('click', async () => {
+  const data = await api('/api/prompt?style=lite');
+  await navigator.clipboard.writeText(data.text + '\n\nTừ bây giờ hãy dùng khối ⟦UPBRAIN_CALL⟧{"tool":"...","args":{...}}⟦/UPBRAIN_CALL⟧ mỗi khi cần đọc/sửa file, chạy shell, thao tác màn hình/click chuột hoặc gỡ lỗi Chrome trên máy tôi. Đã sẵn sàng chưa?');
+  $('relayNote').textContent = 'Đã chép lệnh khởi tạo! Hãy Ctrl+V vào bất kỳ khung chat AI miễn phí nào.';
+});
+
+$('btnRunRelay').addEventListener('click', async () => {
+  const raw = $('relayBox').value || '';
+  const re = /⟦UPBRAIN_CALL⟧\s*([\s\S]*?)\s*⟦\/UPBRAIN_CALL⟧/g;
+  const calls = [];
+  let m;
+  while ((m = re.exec(raw)) !== null) {
+    try {
+      const obj = JSON.parse(m[1].trim());
+      if (obj && (obj.tool || obj.name)) calls.push({ tool: obj.tool || obj.name, args: obj.args || obj.arguments || {} });
+    } catch {}
+  }
+  if (!calls.length) {
+    try {
+      const direct = JSON.parse(raw.trim());
+      if (direct && (direct.tool || direct.name)) calls.push({ tool: direct.tool || direct.name, args: direct.args || direct.arguments || {} });
+    } catch {}
+  }
+  if (!calls.length) {
+    $('relayNote').textContent = 'Không tìm thấy khối ⟦UPBRAIN_CALL⟧{...}⟦/UPBRAIN_CALL⟧ hợp lệ trong ô trên.';
+    return;
+  }
+  $('btnRunRelay').disabled = true;
+  $('relayNote').textContent = `Đang chạy ${calls.length} lệnh trên máy cục bộ...`;
+  try {
+    const outputs = [];
+    for (const c of calls) {
+      const res = await api('/api/tool', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(c),
+      });
+      const body = res.ok ? (res.text || '(thành công)') : ('LỖI: ' + (res.error || 'không rõ'));
+      outputs.push(`⟦UPBRAIN_RESULT tool="${c.tool}" ok="${Boolean(res.ok)}"⟧\n${body}\n⟦/UPBRAIN_RESULT⟧`);
+    }
+    const finalMsg = outputs.join('\n\n') + '\nTiếp tục thực hiện yêu cầu dựa trên kết quả thật ở trên.';
+    $('relayOut').value = finalMsg;
+    await navigator.clipboard.writeText(finalMsg);
+    $('relayNote').textContent = 'Đã chạy thật trên máy & tự copy kết quả! Hãy Ctrl+V trả lại vào khung chat AI.';
+  } finally {
+    $('btnRunRelay').disabled = false;
+  }
+});
 
 (async () => {
   await refreshEnv();

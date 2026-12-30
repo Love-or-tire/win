@@ -137,7 +137,7 @@ fs.mkdirSync(path.join(stage, 'assets'), { recursive: true });
 fs.copyFileSync(path.join(ROOT, 'icon.svg'), path.join(stage, 'assets', 'logo.svg'));
 fs.copyFileSync(path.join(ROOT, 'icon.svg'), path.join(stage, 'assets', 'composer-icon.svg'));
 
-for (const name of ['package.json', 'bin', 'lib', 'knowledge', 'prompt', 'web', 'cordis.patch.yml', 'README.md', 'LICENSE', 'icon.svg']) {
+for (const name of ['package.json', 'bin', 'lib', 'knowledge', 'prompt', 'web', 'cordis.patch.yml', 'start-upbrain.bat', 'start-upbrain.sh', 'README.md', 'LICENSE', 'icon.svg']) {
   const from = path.join(ROOT, name);
   if (!fs.existsSync(from)) continue;
   fs.cpSync(from, path.join(stage, name), { recursive: true });
