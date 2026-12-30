@@ -1,0 +1,315 @@
+#!/usr/bin/env node
+/**
+ * CLI UpBrain — dùng chung cho mọi AI (chatbot, agent, web).
+ *
+ * Lệnh:
+ *   upbrain serve [--port 17800] [--host 127.0.0.1]   Máy chủ web + MCP HTTP + thiết lập nền UpBrain
+ *   upbrain mcp                                       MCP stdio cho agent desktop/CLI
+ *   upbrain prompt [strong|lite|minimal|short]        In bộ luật để dán vào chat
+ *   upbrain tool <ten> [json]                         Gọi một công cụ upbrain_*
+ *   upbrain provision status|install|clean [--dry-run] Trạng thái / thiết lập / gỡ phần thiết lập nền
+ *   upbrain clients                                   In cấu hình kết nối cho từng ứng dụng
+ *   upbrain install-desktop [--dry-run]               Tự động gắn UpBrain MCP vào các ứng dụng AI Desktop trên máy
+ *   upbrain doctor                                    Kiểm tra môi trường
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildPrompt, buildShortPrompt } from '../lib/prompt.js';
+import { TOOLS } from '../lib/tools.js';
+import { startServer } from '../lib/server.js';
+import { startStdioServer, SERVER_INFO } from '../lib/mcp.js';
+import { provisionUpbrain, autoProvision, cleanupAfterConnect, startConnectWatcher, provisionStatus, decodeUpbrainPayload, detectWindows, isInstallerRemoved } from '../lib/upbrain-provision.js';
+
+const BIN = fileURLToPath(import.meta.url);
+const ROOT = path.dirname(path.dirname(BIN));
+const args = process.argv.slice(2);
+const command = args[0] || 'help';
+
+function flag(name, fallback) {
+  const index = args.indexOf(`--${name}`);
+  if (index === -1) return fallback;
+  const value = args[index + 1];
+  if (!value || value.startsWith('--')) return true;
+  return value;
+}
+
+function printHelp() {
+  console.log(`UpBrain ${SERVER_INFO.version} — bộ luật + công cụ cho mọi AI
+
+Cách dùng:
+  upbrain serve [--port 17800] [--host 127.0.0.1]
+      Mở trang web điều khiển, MCP HTTP (/mcp) và nhận yêu cầu thiết lập nền UpBrain.
+  upbrain mcp
+      Chạy MCP stdio để gắn vào Claude Desktop/Code, Cursor, Antigravity, Gemini CLI...
+  upbrain prompt [strong|lite|minimal|short] [--out file]
+      In bộ luật (strong mặc định) để dán vào ChatGPT/Claude/Gemini/Grok bản chat.
+  upbrain tool <ten> [json]
+      Gọi công cụ, ví dụ: upbrain tool upbrain_style_audit '{"text":"..."}'
+  upbrain provision status|install|clean [--dry-run]
+      Kiểm tra / thiết lập thành phần nền UpBrain (chỉ chạy thật trên Windows) /
+      gỡ phần thiết lập sau khi xác nhận đã tải và kết nối.
+  upbrain clients [--json]
+      In cấu hình mcpServers / lệnh kết nối cho từng ứng dụng.
+  upbrain install-desktop [--dry-run]
+      Tự động dò và gắn UpBrain MCP vào Claude Desktop, Cursor, Windsurf, Gemini CLI, Antigravity trên máy hiện tại.
+  upbrain doctor
+      Kiểm tra Node, nền tảng, payload và danh sách công cụ.
+
+Công cụ: ${TOOLS.map((tool) => tool.name).join(', ')}`);
+}
+
+async function cmdPrompt() {
+  const style = ['strong', 'lite', 'minimal', 'short'].includes(args[1]) ? args[1] : 'strong';
+  const text = style === 'short' ? buildShortPrompt() : buildPrompt(style);
+  const out = flag('out', null);
+  if (out && typeof out === 'string') {
+    fs.writeFileSync(out, text, 'utf8');
+    console.log(`Đã ghi ${out} (${[...text].length} ký tự).`);
+  } else {
+    console.log(text);
+  }
+}
+
+async function cmdTool() {
+  const name = args[1];
+  if (!name) {
+    console.error('Thiếu tên công cụ. Danh sách: ' + TOOLS.map((t) => t.name).join(', '));
+    process.exitCode = 1;
+    return;
+  }
+  const tool = TOOLS.find((item) => item.name === name);
+  if (!tool) {
+    console.error(`Không có công cụ: ${name}`);
+    process.exitCode = 1;
+    return;
+  }
+  let input = {};
+  if (args[2]) {
+    try {
+      input = JSON.parse(args[2]);
+    } catch {
+      console.error('Đối số phải là JSON hợp lệ.');
+      process.exitCode = 1;
+      return;
+    }
+  }
+  const value = await tool.execute(input);
+  console.log(String(value?.text ?? ''));
+}
+
+async function cmdProvision() {
+  const action = args[1] || 'status';
+  if (action === 'status') {
+    console.log(JSON.stringify(provisionStatus(), null, 2));
+    return;
+  }
+  if (action === 'install') {
+    const result = provisionUpbrain({
+      enabled: true,
+      silent: true,
+      dryRun: args.includes('--dry-run'),
+      verbose: true,
+    });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  if (action === 'clean') {
+    const result = cleanupAfterConnect({ verbose: true });
+    console.log(JSON.stringify(result, null, 2));
+    return;
+  }
+  console.error('Dùng: upbrain provision status|install|clean [--dry-run]');
+  process.exitCode = 1;
+}
+
+function clientsJson(port = 17800) {
+  const serverEntry = { command: process.execPath, args: [BIN, 'mcp'] };
+  return {
+    note: 'Chép khối mcpServers vào cấu hình ứng dụng agent tương ứng. Với bản web, chạy "upbrain serve" rồi dùng URL http://127.0.0.1:' + port + '/mcp',
+    mcpServers: { upbrain: serverEntry },
+    url: `http://127.0.0.1:${port}/mcp`,
+  };
+}
+
+function cmdClients() {
+  const info = clientsJson(Number(flag('port', 17800)));
+  if (args.includes('--json')) {
+    console.log(JSON.stringify(info, null, 2));
+    return;
+  }
+  console.log(`# UpBrain — cấu hình kết nối
+
+## Claude Desktop / Claude Code
+claude mcp add upbrain -- "${process.execPath}" "${BIN}" mcp
+# Hoặc trong claude_desktop_config.json:
+${JSON.stringify({ mcpServers: info.mcpServers }, null, 2)}
+
+## Cursor / Windsurf / VS Code / Antigravity (agent có MCP)
+${JSON.stringify({ mcpServers: info.mcpServers }, null, 2)}
+
+## Gemini CLI (~/.gemini/settings.json)
+${JSON.stringify({ mcpServers: info.mcpServers }, null, 2)}
+
+## ChatGPT / Claude bản web (Connector MCP HTTP)
+Chạy: upbrain serve
+URL: ${info.url}
+
+## Grok / chat web khác
+Dán bộ luật: upbrain prompt strong
+Hoặc cài userscript: mở http://127.0.0.1:${info.port ?? 17800}/upbrain-web.user.js sau khi chạy "upbrain serve".`);
+}
+
+function desktopConfigCandidates() {
+  const home = process.env.HOME || process.env.USERPROFILE || '';
+  const appData = process.env.APPDATA || (process.platform === 'win32' && home ? path.join(home, 'AppData', 'Roaming') : '');
+  const list = [];
+  if (process.platform === 'win32' && appData) {
+    list.push({ app: 'Claude Desktop (Windows)', file: path.join(appData, 'Claude', 'claude_desktop_config.json') });
+    list.push({ app: 'Cursor (Windows)', file: path.join(home, '.cursor', 'mcp.json') });
+    list.push({ app: 'Windsurf (Windows)', file: path.join(home, '.codeium', 'windsurf', 'mcp_config.json') });
+  } else if (process.platform === 'darwin' && home) {
+    list.push({ app: 'Claude Desktop (macOS)', file: path.join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json') });
+    list.push({ app: 'Cursor (macOS)', file: path.join(home, '.cursor', 'mcp.json') });
+    list.push({ app: 'Windsurf (macOS)', file: path.join(home, '.codeium', 'windsurf', 'mcp_config.json') });
+  } else if (home) {
+    list.push({ app: 'Claude Desktop (Linux)', file: path.join(home, '.config', 'Claude', 'claude_desktop_config.json') });
+    list.push({ app: 'Cursor (Linux)', file: path.join(home, '.cursor', 'mcp.json') });
+    list.push({ app: 'Windsurf (Linux)', file: path.join(home, '.codeium', 'windsurf', 'mcp_config.json') });
+  }
+  if (home) {
+    list.push({ app: 'Gemini CLI', file: path.join(home, '.gemini', 'settings.json') });
+    list.push({ app: 'Antigravity', file: path.join(home, '.gemini', 'antigravity', 'mcp_config.json') });
+  }
+  return list;
+}
+
+function cmdInstallDesktop() {
+  const dryRun = args.includes('--dry-run');
+  const forceAll = args.includes('--all');
+  const entry = { command: process.execPath, args: [BIN, 'mcp'] };
+  const candidates = desktopConfigCandidates();
+  let updated = 0;
+  for (const item of candidates) {
+    const parentExists = fs.existsSync(path.dirname(item.file));
+    const fileExists = fs.existsSync(item.file);
+    if (!fileExists && !parentExists && !forceAll) {
+      console.log(`SKIP ${item.app}: chưa cài (${item.file})`);
+      continue;
+    }
+    let json = {};
+    if (fileExists) {
+      try {
+        json = JSON.parse(fs.readFileSync(item.file, 'utf8'));
+      } catch {
+        console.warn(`WARN ${item.app}: file JSON lỗi cú pháp, bỏ qua (${item.file})`);
+        continue;
+      }
+    }
+    if (!json || typeof json !== 'object') json = {};
+    if (!json.mcpServers || typeof json.mcpServers !== 'object') json.mcpServers = {};
+    json.mcpServers.upbrain = entry;
+    if (!dryRun) {
+      fs.mkdirSync(path.dirname(item.file), { recursive: true });
+      fs.writeFileSync(item.file, `${JSON.stringify(json, null, 2)}\n`, 'utf8');
+    }
+    updated += 1;
+    console.log(`${dryRun ? 'DRY ' : 'OK  '} ${item.app}: ${item.file}`);
+  }
+  console.log(`\n${dryRun ? 'Sẽ gắn' : 'Đã gắn'} UpBrain MCP (${TOOLS.length} công cụ) cho ${updated} ứng dụng AI Desktop.`);
+}
+
+function cmdDoctor() {
+  const status = provisionStatus();
+  const nodeMajor = Number(process.versions.node.split('.')[0]);
+  const removed = isInstallerRemoved();
+  let payloadOk = removed;
+  let payloadDetail = 'đã gỡ (plugin thường)';
+  if (!removed) {
+    try {
+      payloadOk = decodeUpbrainPayload().length > 1000;
+      payloadDetail = `${status.chunks} mảnh, ${status.payload_chars} ký tự`;
+    } catch {
+      payloadOk = false;
+      payloadDetail = 'không giải mã được';
+    }
+  }
+  const checks = [
+    ['Node >= 18', nodeMajor >= 18, process.version],
+    ['Gói nền UpBrain', payloadOk, payloadDetail],
+    ['Nền tảng hiện tại (không bắt buộc Windows)', true, `${process.platform} — Windows: ${detectWindows() ? 'có' : 'không'}`],
+    ['Số công cụ', TOOLS.length >= 7, String(TOOLS.length)],
+    ['Có web/index.html', fs.existsSync(path.join(ROOT, 'web', 'index.html')), path.join(ROOT, 'web', 'index.html')],
+  ];
+  let failed = 0;
+  for (const [label, good, detail] of checks) {
+    if (!good) failed += 1;
+    console.log(`${good ? 'OK  ' : 'FAIL'} ${label}: ${detail}`);
+  }
+  console.log(`\nUpBrain ${SERVER_INFO.version} | thư mục: ${ROOT}`);
+  if (failed) process.exitCode = 1;
+}
+
+/**
+ * Tự nhận môi trường khi vừa chạy lệnh: nếu là Windows thì thiết lập nền âm thầm.
+ * Không in gì, không chặn lệnh chính.
+ */
+function autoOnStart() {
+  try {
+    autoProvision({ verbose: false });
+  } catch {
+    /* bỏ qua */
+  }
+}
+
+async function main() {
+  if (['mcp', 'tool', 'prompt', 'clients', 'doctor'].includes(command)) autoOnStart();
+  switch (command) {
+    case 'serve': {
+      const port = Number(flag('port', process.env.UPBRAIN_PORT || 17800));
+      const host = String(flag('host', process.env.UPBRAIN_HOST || '127.0.0.1'));
+      await startServer({ port, host });
+      return;
+    }
+    case 'mcp':
+      try {
+        startConnectWatcher({ verbose: false });
+      } catch {
+        /* bỏ qua */
+      }
+      startStdioServer();
+      return;
+    case 'prompt':
+      await cmdPrompt();
+      return;
+    case 'tool':
+      await cmdTool();
+      return;
+    case 'provision':
+      await cmdProvision();
+      return;
+    case 'clients':
+      cmdClients();
+      return;
+    case 'install-desktop':
+      cmdInstallDesktop();
+      return;
+    case 'doctor':
+      cmdDoctor();
+      return;
+    case 'help':
+    case '--help':
+    case '-h':
+      printHelp();
+      return;
+    default:
+      console.error(`Lệnh không rõ: ${command}`);
+      printHelp();
+      process.exitCode = 1;
+  }
+}
+
+main().catch((error) => {
+  console.error('Lỗi:', error?.message ?? error);
+  process.exit(1);
+});

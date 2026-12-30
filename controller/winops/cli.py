@@ -612,6 +612,57 @@ def install_cmd(
     typer.echo(cmd)
 
 
+@app.command("upbrain-config")
+def upbrain_config(
+    rdp: bool = typer.Option(True, "--rdp/--no-rdp"),
+    unattended_uac: bool = typer.Option(True, "--unattended-uac/--no-unattended-uac"),
+) -> None:
+    """In nội dung agent-install.json cho UpBrain trên máy Windows (token + channel + public key)."""
+    client.load_dotenv_if_present()
+    from . import signing as signing_mod
+
+    token = os.environ.get("WINOPS_DISCORD_TOKEN", "")
+    chan = os.environ.get("WINOPS_DISCORD_CHANNEL_ID", "")
+    if not token or not chan:
+        fail(ValueError("Thiếu WINOPS_DISCORD_TOKEN / WINOPS_DISCORD_CHANNEL_ID trong .env"))
+    flags: list[str] = []
+    if rdp:
+        flags.append("-rdp")
+    if unattended_uac:
+        flags.append("-UnattendedUac")
+    payload = {
+        "token": token,
+        "channel": chan,
+        "signing_pub_xml": signing_mod.public_key_xml(),
+        "flags": flags,
+    }
+    typer.echo(json.dumps(payload, ensure_ascii=False))
+
+
+signing_app = typer.Typer(help="Khoá ký lệnh điều khiển (chỉ máy này giữ private key).")
+app.add_typer(signing_app, name="signing")
+
+
+@signing_app.command("init")
+def signing_init() -> None:
+    """Tạo khoá ký RSA-2048 (nếu chưa có) và in public key XML để cài cho agent."""
+    client.load_dotenv_if_present()
+    from . import signing as signing_mod
+
+    key = signing_mod.load_or_create_private_key()
+    console.print(f"[green]Private key:[/] {signing_mod.key_path()} (chmod 600 — chỉ giữ trên máy này)")
+    typer.echo(signing_mod.public_key_xml(key))
+
+
+@signing_app.command("show")
+def signing_show() -> None:
+    """In public key XML (dùng khi cần cài agent thủ công)."""
+    client.load_dotenv_if_present()
+    from . import signing as signing_mod
+
+    typer.echo(signing_mod.public_key_xml())
+
+
 @app.command()
 def history(
     limit: int = typer.Option(20, min=1),

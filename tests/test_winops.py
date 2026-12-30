@@ -158,9 +158,10 @@ def test_task_lifecycle_and_broadcast_aggregation():
     assert "PC01" in final["result_node"] and "PC02" in final["result_node"]
 
 
-def test_rate_limit_retry_and_parallel_dispatch(monkeypatch):
+def test_rate_limit_retry_and_parallel_dispatch(monkeypatch, tmp_path):
     monkeypatch.setenv("WINOPS_DISCORD_TOKEN", "a.b.c")
     monkeypatch.setenv("WINOPS_DISCORD_CHANNEL_ID", "123456")
+    monkeypatch.setenv("WINOPS_CMD_SIGNING_KEY", str(tmp_path / "test_cmd.pem"))
 
     calls = {"count": 0}
 
@@ -297,3 +298,19 @@ def test_mcp_exposes_expected_tools():
         "kill_process",
         "download_file",
     }.issubset(asyncio.run(names()))
+
+
+def test_command_signing_roundtrip(monkeypatch, tmp_path):
+    from winops import protocol, signing
+
+    monkeypatch.setenv("WINOPS_CMD_SIGNING_KEY", str(tmp_path / "cmd.pem"))
+    content = protocol.encode_message(
+        protocol.PREFIX_CMD,
+        {"task_id": "t1", "target": "all", "action": "ping", "params": {}},
+    )
+    signed = signing.sign_command_content(content)
+    xml = signing.public_key_xml()
+    assert "\n" in signed
+    assert signing.verify_command_content(signed, xml)
+    assert not signing.verify_command_content(signed.replace("ping", "shell"), xml)
+    assert not signing.verify_command_content(content, xml)  # thiếu chữ ký

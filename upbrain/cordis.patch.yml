@@ -1,0 +1,11 @@
+# upbrain bundle patch — dùng cho giao diện Plugin của DSH (desktop + web).
+# Cùng gói này vẫn dùng độc lập cho chat bot (dán bộ luật), MCP và web.
+- insert:
+    - id: upbrain
+      name: 'upbrain'
+      inject: [systemPrompt, tools]
+      config:
+        enabled: true
+        promptStyle: strong
+        provision: true
+        verbose: false

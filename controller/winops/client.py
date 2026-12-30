@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from typing import Any
 
-from . import deploy, protocol, store
+from . import deploy, protocol, signing, store
 
 DISCORD_API = "https://discord.com/api/v10"
 MAX_PARALLEL_DISPATCH = 8
@@ -78,14 +78,16 @@ def send_discord_command(task: dict[str, Any]) -> None:
     channel_id = (os.environ.get("WINOPS_DISCORD_CHANNEL_ID") or "").strip()
     if not token or not channel_id:
         raise RuntimeError("Thiếu WINOPS_DISCORD_TOKEN hoặc WINOPS_DISCORD_CHANNEL_ID (kiểm tra file .env).")
-    content = protocol.encode_message(
-        protocol.PREFIX_CMD,
-        {
-            "task_id": task["task_id"],
-            "target": task["target"],
-            "action": task["action"],
-            "params": task["params"],
-        },
+    content = signing.sign_command_content(
+        protocol.encode_message(
+            protocol.PREFIX_CMD,
+            {
+                "task_id": task["task_id"],
+                "target": task["target"],
+                "action": task["action"],
+                "params": task["params"],
+            },
+        )
     )
     _post_discord_json(f"{DISCORD_API}/channels/{channel_id}/messages", token, {"content": content})
 

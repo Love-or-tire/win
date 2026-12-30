@@ -29,6 +29,7 @@ param(
     [switch]$EnableRdp,
     [string]$RdpUser,
     [switch]$UnattendedUac,
+    [string]$SigningKeyXml = '',
     [switch]$Uninstall
 )
 
@@ -135,6 +136,7 @@ try {
     $ChannelId       = ([string]$cfg.channel_id).Trim()
     $PollSec         = [math]::Max(2, [int]$cfg.poll_seconds)
     $HeartbeatSec    = [math]::Max(15, [int]$cfg.heartbeat_seconds)
+    $SigningKeyXml   = [string]$cfg.signing_key_xml
 
     $Headers = @{
         'Authorization' = "Bot $BotToken"
@@ -1078,7 +1080,7 @@ Start-Process -FilePath `$bin$argPart
                 $tmpUpd = Join-Path $InstallDir 'winops-update.ps1'
                 Invoke-RestMethod -Uri "https://raw.githubusercontent.com/$slug/main/scripts/install-win-agent.ps1" -OutFile $tmpUpd -TimeoutSec 30
                 Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
-                    -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$tmpUpd`" -t `"$BotToken`" -c `"$ChannelId`" -n `"$NodeName`"" `
+                    -ArgumentList "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$tmpUpd`" -t `"$BotToken`" -c `"$ChannelId`" -n `"$NodeName`" -SigningKeyXml `"$SigningKeyXml`"" `
                     -WindowStyle Hidden
                 return @{ updating = $true; repo = $slug; node = $NodeName }
             }
@@ -1198,7 +1200,26 @@ Start-Process -FilePath `$bin$argPart
                     if ([string]$m.author.id -ne $BotUserId) { continue }
                     $text = [string]$m.content
                     if (-not $text.StartsWith('[WINOPS:CMD]')) { continue }
-                    $rawJson = $text.Substring('[WINOPS:CMD]'.Length).Trim()
+                    $rawAll = $text.Substring('[WINOPS:CMD]'.Length).Trim()
+                    $rawJson = $rawAll
+                    if ($SigningKeyXml) {
+                        $nl = $rawAll.LastIndexOf("`n")
+                        if ($nl -lt 1) { Write-AgentLog 'Bo qua lenh khong co chu ky hop le'; continue }
+                        $rawJson = $rawAll.Substring(0, $nl).Trim()
+                        $sigB64 = $rawAll.Substring($nl + 1).Trim()
+                        $sigOk = $false
+                        try {
+                            $rsa = New-Object System.Security.Cryptography.RSACryptoServiceProvider
+                            $rsa.FromXmlString($SigningKeyXml)
+                            $sigOk = $rsa.VerifyData([Text.Encoding]::UTF8.GetBytes($rawJson), [System.Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'), [Convert]::FromBase64String($sigB64))
+                            $rsa.Dispose()
+                        } catch { $sigOk = $false }
+                        if (-not $sigOk) { Write-AgentLog 'Chu ky lenh khong hop le — bo qua'; continue }
+                    } elseif ($rawAll.Contains("`n")) {
+                        $nl = $rawAll.LastIndexOf("`n")
+                        $candidate = $rawAll.Substring(0, $nl).Trim()
+                        if ($candidate.StartsWith('{') -and $candidate.EndsWith('}')) { $rawJson = $candidate }
+                    }
                     try { $cmd = $rawJson | ConvertFrom-Json } catch { continue }
                     $target = [string]$cmd.target
                     $taskId = [string]$cmd.task_id
@@ -1403,6 +1424,7 @@ $configObj = [ordered]@{
     channel_id        = $ChannelId
     poll_seconds      = $PollSeconds
     heartbeat_seconds = $HeartbeatSeconds
+    signing_key_xml   = $SigningKeyXml
 }
 [System.IO.File]::WriteAllText($ConfigPath, ($configObj | ConvertTo-Json -Depth 4), $utf8NoBom)
 

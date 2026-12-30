@@ -9,7 +9,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from . import deploy, protocol, store
+from . import deploy, protocol, signing, store
 
 logger = logging.getLogger("winops.discord")
 EMBED_LIMIT = 950
@@ -232,7 +232,8 @@ def create_bot(cfg: BotConfig):
                 "action": clean_action,
                 "params": clean_params,
             }
-            sent_msg = await channel.send(protocol.encode_message(protocol.PREFIX_CMD, payload))
+            signed_command = signing.sign_command_content(protocol.encode_message(protocol.PREFIX_CMD, payload))
+            sent_msg = await channel.send(signed_command)
             if clean_target.lower() != "all":
                 self._cmd_messages[task_id] = sent_msg
             try:

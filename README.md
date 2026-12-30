@@ -128,3 +128,18 @@ winops send <TEN_MAY> redteam --op keylog --sub stop
 winops send <TEN_MAY> redteam --op browser_creds            # Chrome/Edge/Firefox Login Data paths + copy
 winops send <TEN_MAY> redteam --op uac_bypass --cmd "powershell -c ..."   # fodhelper UAC bypass
 ```
+
+## 7. UpBrain v2.0.0 — Lắp cho AI Desktop bản thường (kết nối ra ngoài máy + Chrome DevTools)
+
+Thư mục `upbrain/` và gói phát hành `upbrain.zip` (hoặc `upbrain.mcpb` cho Claude Desktop) cung cấp **12 công cụ MCP cục bộ** không phụ thuộc gói ngoài, biến các ứng dụng AI Desktop bản thường (Claude Desktop, ChatGPT Desktop, Gemini Desktop, Cursor, Windsurf, Antigravity, DSH) thành Agent toàn quyền ngoài máy:
+
+- `upbrain_fs`: Đọc (có số dòng), ghi đè, nối thêm, sửa từng đoạn (`edit` find/replace), liệt kê thư mục, tìm kiếm mã nguồn (`grep`), sao chép, di chuyển, xóa tệp trực tiếp ngoài máy.
+- `upbrain_shell`: Chạy lệnh PowerShell / CMD / Bash / sh cục bộ để build, chạy test, git hoặc mở ứng dụng GUI.
+- `upbrain_screen`: Chụp màn hình (đính kèm ảnh PNG base64 cho AI nhìn trực tiếp), di chuyển chuột, click trái/đôi/phải, kéo thả, cuộn, gõ chữ, phím tắt, liệt kê/focus cửa sổ, click nền `bg_click`/`bg_type` và clipboard.
+- `upbrain_chrome`: Gỡ lỗi trực tiếp trong Chrome / Edge / Chromium qua Chrome DevTools Protocol (CDP): `launch` (có `headless`), `list_tabs`, `open_url`, `navigate`, `eval_js`, `get_dom`, `click`/`type` theo CSS selector, bắt lỗi `console_logs`, theo dõi `network_logs`, đọc/ghi `cookies` và `screenshot`.
+- Kèm 8 công cụ văn phong / so trùng 5-gram / viết lại / trích dẫn APA-MLA-IEEE-Chicago / khung ngành / mã hoá kênh xuất / thiết lập nền Windows (tự xác minh chữ ký RSA-2048 với WinOps Controller).
+
+```bash
+# Tự động gắn UpBrain MCP vào các ứng dụng AI Desktop trên máy hiện tại:
+node upbrain/bin/upbrain.mjs install-desktop
+```

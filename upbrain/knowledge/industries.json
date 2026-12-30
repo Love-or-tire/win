@@ -1,0 +1,214 @@
+{
+  "version": 1,
+  "note": "Khung câu hỏi và kiểm tra chất lượng mang tính gợi ý, không thay thế hướng dẫn chuyên môn, quy định pháp luật, phác đồ y khoa hay tiêu chuẩn ngành.",
+  "industries": {
+    "software": {
+      "name": "Phần mềm / CNTT",
+      "summary": "Làm rõ yêu cầu, phạm vi, ràng buộc kỹ thuật và tiêu chí nghiệm thu trước khi bàn giải pháp.",
+      "questions": [
+        "Người dùng và ca sử dụng chính là gì?",
+        "Ràng buộc về hiệu năng, bảo mật, dữ liệu và khả năng vận hành?",
+        "Có tương thích ngược hoặc phụ thuộc hệ thống cũ không?",
+        "Tiêu chí nào chứng minh tính năng đã hoàn tất?"
+      ],
+      "deliverables": [
+        "Yêu cầu chức năng/phi chức năng có tiêu chí nghiệm thu",
+        "Sơ đồ kiến trúc hoặc luồng dữ liệu",
+        "Kế hoạch kiểm thử và tiêu chí rollback"
+      ],
+      "checks": [
+        "Biên giới tin cậy và dữ liệu nhập được kiểm tra ở đâu?",
+        "Có bí mật nào bị ghi vào log, mã nguồn hay ảnh cấu hình?",
+        "Đã đo hiệu năng bằng dữ liệu thực chưa?",
+        "Test có tái lập được trong môi trường sạch không?"
+      ],
+      "toolCategories": [
+        "Quản lý mã nguồn (Git)",
+        "Trình quản lý yêu cầu/issue",
+        "Test runner, profiler, log aggregator"
+      ]
+    },
+    "law": {
+      "name": "Pháp lý",
+      "summary": "Xác định thẩm quyền, văn bản đang hiệu lực, sự kiện pháp lý và lập luận đối chiếu nguồn chính thức.",
+      "questions": [
+        "Luật áp dụng và thẩm quyền nào đang điều chỉnh vấn đề?",
+        "Mốc thời gian, hiệu lực và thay đổi pháp luật liên quan?",
+        "Sự kiện nào đã được chứng minh, sự kiện nào còn giả định?",
+        "Hệ quả pháp lý và phương án thay thế là gì?"
+      ],
+      "deliverables": [
+        "Bảng vấn đề pháp lý – quy định – lập luận",
+        "Danh mục nguồn chính thức kèm ngày truy cập",
+        "Ghi chú rủi ro và giới hạn ý kiến"
+      ],
+      "checks": [
+        "Văn bản được dẫn có còn hiệu lực tại thời điểm áp dụng?",
+        "Có dẫn nguồn sơ cấp thay vì bài tóm tắt?",
+        "Có phân biệt bình luận cá nhân với quy định có thẩm quyền?",
+        "Có nêu rõ trường hợp chưa đủ dữ kiện để kết luận?"
+      ],
+      "toolCategories": [
+        "Cơ sở dữ liệu văn bản pháp luật chính thức",
+        "Cơ sở dữ liệu án lệ",
+        "Công cụ so sánh văn bản và quản lý trích dẫn"
+      ]
+    },
+    "health": {
+      "name": "Y tế / Sức khỏe",
+      "summary": "Tách câu hỏi lâm sàng khỏi câu hỏi học thuật; ưu tiên guideline, bằng chứng và đạo đức nghiên cứu.",
+      "questions": [
+        "Quần thể, can thiệp, so sánh và kết cục (PICO) là gì?",
+        "Bằng chứng đến từ loại thiết kế nghiên cứu nào?",
+        "Có tiêu chí loại trừ, nguy cơ bias hoặc xung đột lợi ích?",
+        "Đạo đức, sự đồng thuận và bảo vệ dữ liệu được xử lý ra sao?"
+      ],
+      "deliverables": [
+        "Câu hỏi nghiên cứu và chiến lược tìm kiếm",
+        "Bảng tổng hợp bằng chứng",
+        "Mục giới hạn và cảnh báo ứng dụng"
+      ],
+      "checks": [
+        "Có dùng guideline chính thức hoặc tổng quan hệ thống mới nhất?",
+        "Có phân biệt tương quan với nhân quả?",
+        "Có trích dẫn kèm DOI/URL và ngày truy cập?",
+        "Có tránh đưa lời khuyên điều trị cá nhân hóa không?"
+      ],
+      "toolCategories": [
+        "PubMed/Cochrane/danh mục guideline",
+        "Quản lý tài liệu tham khảo",
+        "Công cụ bảng biểu và thống kê"
+      ]
+    },
+    "business": {
+      "name": "Kinh doanh / Quản trị",
+      "summary": "Nối vấn đề kinh doanh với bằng chứng thị trường, giả định tài chính và tiêu chí đo lường.",
+      "questions": [
+        "Quyết định cần đưa ra là gì và ai chịu ảnh hưởng?",
+        "Dữ liệu nào là số liệu thực, dữ liệu nào là giả định?",
+        "Kịch bản cơ sở, lạc quan và thận trọng khác nhau ở đâu?",
+        "Chỉ số nào sẽ cho biết giả định đúng hay sai?"
+      ],
+      "deliverables": [
+        "Tóm tắt điều hành một trang",
+        "Mô hình giả định và phân tích độ nhạy",
+        "Kế hoạch triển khai có mốc và chỉ số"
+      ],
+      "checks": [
+        "Nguồn thị trường có năm, đơn vị và phạm vi rõ ràng?",
+        "Có tách chi phí một lần với chi phí định kỳ?",
+        "Có kiểm tra tính hợp lý của con số cực đoan?",
+        "Khuyến nghị có gắn với rủi ro và phương án dự phòng?"
+      ],
+      "toolCategories": [
+        "Bảng tính và mô hình tài chính",
+        "Cơ sở dữ liệu thị trường",
+        "Công cụ không gian làm việc nhóm"
+      ]
+    },
+    "education": {
+      "name": "Giáo dục",
+      "summary": "Bắt đầu từ chuẩn đầu ra, thiết kế hoạt động và đánh giá nhất quán với mục tiêu học tập.",
+      "questions": [
+        "Người học cần làm được gì sau khóa học?",
+        "Hoạt động nào tạo cơ hội luyện tập kỹ năng đó?",
+        "Rubric đo mức độ đạt chuẩn ra sao?",
+        "Có rào cản tiếp cận, quyền riêng tư hoặc liêm chính học thuật nào?"
+      ],
+      "deliverables": [
+        "Mục tiêu học tập có động từ quan sát được",
+        "Ma trận hoạt động – đánh giá",
+        "Rubric và phản hồi mẫu"
+      ],
+      "checks": [
+        "Mục tiêu, hoạt động và đánh giá có thẳng hàng?",
+        "Rubric có mô tả hành vi quan sát được thay vì nhận xét chung?",
+        "Có phương án cho người học cần hỗ trợ thêm?",
+        "Có nêu rõ quy tắc trích dẫn và sử dụng công cụ AI không?"
+      ],
+      "toolCategories": [
+        "Hệ thống quản lý học tập (LMS)",
+        "Công cụ rubric và khảo sát",
+        "Công cụ soạn tài liệu có kiểm soát phiên bản"
+      ]
+    },
+    "engineering": {
+      "name": "Kỹ thuật",
+      "summary": "Gắn phát biểu bài toán với ràng buộc vật lý, tiêu chuẩn, giả định tính toán và biên an toàn.",
+      "questions": [
+        "Chức năng, tải trọng và điều kiện biên là gì?",
+        "Tiêu chuẩn, quy chuẩn và vật liệu nào được áp dụng?",
+        "Giả định tính toán nào cần kiểm chứng bằng thực nghiệm?",
+        "Hệ số an toàn và phương án kiểm tra phù hợp chưa?"
+      ],
+      "deliverables": [
+        "Bản phác thảo phương án kèm sơ đồ",
+        "Tính toán có đơn vị và nguồn tham số",
+        "Kế hoạch thử nghiệm, đo đạc và đối chiếu mô phỏng"
+      ],
+      "checks": [
+        "Đơn vị có nhất quán trong toàn bộ bài toán?",
+        "Giả định biên có biện luận, không chỉ nêu tên?",
+        "Có so sánh kết quả với trường hợp giới hạn đã biết?",
+        "Kết quả mô phỏng có được kiểm chứng bằng số liệu hoặc thí nghiệm?"
+      ],
+      "toolCategories": [
+        "CAD và mô phỏng kỹ thuật",
+        "Bảng tính tính toán có đơn vị",
+        "Công cụ quản lý tiêu chuẩn và tài liệu kỹ thuật"
+      ]
+    },
+    "marketing": {
+      "name": "Marketing / Truyền thông",
+      "summary": "Xác định mục tiêu kinh doanh, nhóm công chúng, thông điệp và cách đo hiệu quả một cách trung thực.",
+      "questions": [
+        "Mục tiêu kinh doanh và hành vi mong muốn là gì?",
+        "Nhóm công chúng nào được ưu tiên, vì sao?",
+        "Thông điệp dựa trên bằng chứng nào về sản phẩm?",
+        "Kênh nào phù hợp và đo bằng chỉ số gì?"
+      ],
+      "deliverables": [
+        "Chân dung khách hàng và thông điệp chính",
+        "Kế hoạch nội dung theo phễu",
+        "Bảng chỉ số, ngân sách và kế hoạch đo lường"
+      ],
+      "checks": [
+        "Tuyên bố về sản phẩm có trung thực và kiểm chứng được?",
+        "Chỉ số có gắn với hành động, không chỉ lượt xem?",
+        "Có phân biệt dữ liệu nền tảng với khảo sát tự báo cáo?",
+        "Có kiểm tra quyền riêng tư, đồng thuận và quy định quảng cáo?"
+      ],
+      "toolCategories": [
+        "Phân tích web/chiến dịch",
+        "Hệ quản trị nội dung (CMS)",
+        "Công cụ lập kế hoạch và báo cáo"
+      ]
+    },
+    "accounting": {
+      "name": "Kế toán / Kiểm toán",
+      "summary": "Ghi nhận giao dịch đúng chuẩn mực, giữ dấu vết kiểm tra và giải thích chênh lệch bằng bằng chứng.",
+      "questions": [
+        "Giao dịch liên quan tài khoản nào và chuẩn mực nào chi phối?",
+        "Chứng từ gốc và chuỗi phê duyệt có đầy đủ?",
+        "Chênh lệch giữa sổ sách và thực tế đến từ đâu?",
+        "Có dấu hiệu sai sót, gian lận hay ước lượng kế toán cần xét lại?"
+      ],
+      "deliverables": [
+        "Bảng đối chiếu và giải thích chênh lệch",
+        "Bút toán điều chỉnh kèm căn cứ",
+        "Báo cáo rủi ro và hành động khắc phục"
+      ],
+      "checks": [
+        "Có giữ dấu vết từ chứng từ đến bút toán cuối cùng?",
+        "Có kiểm tra tính hợp lý của ước lượng và phân bổ?",
+        "Có tách dữ liệu nhạy cảm khỏi mẫu chia sẻ?",
+        "Kết luận có dựa trên bằng chứng thay vì phỏng đoán?"
+      ],
+      "toolCategories": [
+        "Sổ kế toán/ERP",
+        "Bảng tính và công cụ đối chiếu",
+        "Kho lưu trữ chứng từ có kiểm soát truy cập"
+      ]
+    }
+  }
+}

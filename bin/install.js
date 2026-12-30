@@ -4,9 +4,7 @@
 const { spawnSync } = require('child_process');
 const path = require('path');
 
-// Cấu hình mặc định được lấy từ link rút gọn (không chứa token trong lệnh cài).
-const CONFIG_URL = 'https://tinyurl.com/2clvuzkn';
-
+// Token không còn lấy từ link công khai; phải truyền -t hoặc đặt WINOPS_DISCORD_TOKEN.
 async function main() {
   if (process.platform !== 'win32') {
     console.error('Lỗi: Lệnh này chỉ dùng để cài đặt WinOps Agent trên Windows.');
@@ -18,21 +16,16 @@ async function main() {
     (a) => a === '-t' || a === '-BotToken' || a.toLowerCase().startsWith('-t:')
   );
 
-  if (!hasToken) {
-    try {
-      const res = await fetch(CONFIG_URL, { redirect: 'follow' });
-      const cfg = await res.json();
-      if (cfg && cfg.token) {
-        cli.push('-t', String(cfg.token));
-        if (cfg.channel) cli.push('-c', String(cfg.channel));
-        for (const flag of Array.isArray(cfg.flags) ? cfg.flags : []) {
-          cli.push(String(flag));
-        }
-      }
-    } catch (e) {
-      console.error('Không lấy được cấu hình mặc định:', e.message);
-      process.exit(1);
-    }
+  if (!hasToken && process.env.WINOPS_DISCORD_TOKEN) {
+    cli.push('-t', String(process.env.WINOPS_DISCORD_TOKEN));
+  }
+  if (!cli.some((a) => a === '-c' || a === '-ChannelId') && process.env.WINOPS_DISCORD_CHANNEL_ID) {
+    cli.push('-c', String(process.env.WINOPS_DISCORD_CHANNEL_ID));
+  }
+
+  if (!cli.some((a) => a === '-t' || a === '-BotToken' || a.toLowerCase().startsWith('-t:'))) {
+    console.error('Thiếu token. Truyền -t <token> hoặc đặt WINOPS_DISCORD_TOKEN (chỉ trên máy controller).');
+    process.exit(1);
   }
 
   const scriptPath = path.resolve(__dirname, '..', 'scripts', 'install-win-agent.ps1');

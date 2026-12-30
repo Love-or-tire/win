@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 
-from . import protocol
+from . import protocol, signing
 
 AGENT_SCRIPT = "scripts/install-win-agent.ps1"
 
@@ -83,6 +83,9 @@ def windows_install_command(
         extra += f" -HeartbeatSeconds {heartbeat_seconds}"
     if node_name:
         extra += f" -n {_ps_quote(node_name)}"
+
+    # Public key để agent xác minh chữ ký lệnh; private key chỉ nằm trên máy này.
+    extra += f" -SigningKeyXml {_ps_quote(signing.public_key_xml())}"
 
     if use_npm:
         return f"npx -y github:{resolved_slug} -t {_ps_quote(token)} -c {chan}{extra}"

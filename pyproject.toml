@@ -13,6 +13,7 @@ dependencies = [
     "rich>=13",
     "fastmcp>=2.0",
     "discord.py>=2.4",
+    "cryptography>=42.0",
 ]
 
 [project.optional-dependencies]

@@ -293,6 +293,10 @@ def decode_message(content: str) -> tuple[str, dict[str, Any]] | None:
     for prefix in (PREFIX_HELLO, PREFIX_HEARTBEAT, PREFIX_CMD, PREFIX_RESULT):
         if text.startswith(prefix):
             raw_json = text[len(prefix):].strip()
+            if prefix == PREFIX_CMD and "\n" in raw_json:
+                first_line = raw_json.split("\n", 1)[0].strip()
+                if first_line.startswith("{") and first_line.endswith("}"):
+                    raw_json = first_line
             try:
                 data = json.loads(raw_json)
             except ValueError:
