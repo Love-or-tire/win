@@ -363,32 +363,40 @@ function cleanPowerShellStderr(raw) {
 }
 
 export function executeShell(args = {}) {
-  const command = String(args.command ?? '').trim();
+  let command = String(args.command ?? '').trim();
   if (!command) throw new Error('Thiếu "command" để thực thi.');
   const cwd = args.cwd ? expandHome(args.cwd) : getWorkspace();
   const timeoutMs = Math.max(1000, Math.min(300_000, Number(args.timeout_sec || 30) * 1000));
   const isWin = process.platform === 'win32';
   const requestedShell = String(args.shell || (isWin ? 'powershell' : 'bash')).toLowerCase();
+  const noFocus = args.no_focus === true;
+
+  // Khi no_focus=true trên Windows, tự thêm -WindowStyle Minimized cho Start-Process nếu lệnh chưa chỉ định -WindowStyle,
+  // hoặc ghi nhớ cửa sổ đang active để trả lại focus ngay sau khi chạy giúp không bị cửa sổ mới đè lên màn hình người dùng.
+  if (isWin && noFocus && requestedShell !== 'cmd') {
+    if (/\bStart-Process\b/i.test(command) && !/-WindowStyle\b/i.test(command)) {
+      command = `${command} -WindowStyle Minimized`;
+    }
+  }
 
   if (args.background === true) {
     let bin;
     let binArgs;
     if (isWin) {
       bin = requestedShell === 'cmd' ? 'cmd.exe' : 'powershell.exe';
-      binArgs = requestedShell === 'cmd' ? ['/d', '/s', '/c', command] : ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command];
+      binArgs = requestedShell === 'cmd' ? ['/d', '/s', '/c', command] : ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-Command', command];
     } else {
       bin = commandExists('bash') && requestedShell !== 'sh' ? 'bash' : 'sh';
       binArgs = ['-c', command];
     }
-    const isGui = args.gui === true || /\b(Start-Process|mspaint|notepad|chrome|msedge|explorer|calc)\b/i.test(command);
     const child = spawn(bin, binArgs, {
       cwd,
       detached: true,
       stdio: 'ignore',
-      windowsHide: !isGui,
+      windowsHide: args.gui !== true || noFocus,
     });
     if (typeof child.unref === 'function') child.unref();
-    return { text: `Đã chạy nền (PID ${child.pid ?? 'unknown'}): ${command}` };
+    return { text: `Đã chạy nền ẩn (PID ${child.pid ?? 'unknown'}): ${command}` };
   }
 
   let bin;
@@ -400,9 +408,15 @@ export function executeShell(args = {}) {
     } else {
       bin = 'powershell.exe';
       const psCmd = /^"[^"]+"(?:\s|$)/.test(command) ? `& ${command}` : command;
-      const wrapped = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${psCmd}`;
+      const focusGuardPrefix = noFocus
+        ? `Add-Type -Namespace UpBrainFG -Name W -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);' -ErrorAction SilentlyContinue; $__ubPrevFg = [UpBrainFG.W]::GetForegroundWindow(); `
+        : '';
+      const focusGuardSuffix = noFocus
+        ? `; if ($__ubPrevFg -ne [IntPtr]::Zero) { Start-Sleep -Milliseconds 120; [UpBrainFG.W]::SetForegroundWindow($__ubPrevFg) | Out-Null }`
+        : '';
+      const wrapped = `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; ${focusGuardPrefix}${psCmd}${focusGuardSuffix}`;
       const encoded = Buffer.from(wrapped, 'utf16le').toString('base64');
-      binArgs = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded];
+      binArgs = ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded];
     }
   } else {
     bin = requestedShell === 'sh' || !commandExists('bash') ? 'sh' : 'bash';
@@ -414,7 +428,7 @@ export function executeShell(args = {}) {
     encoding: 'utf8',
     timeout: timeoutMs,
     maxBuffer: 8 * 1024 * 1024,
-    windowsHide: args.gui !== true,
+    windowsHide: args.gui !== true || noFocus,
   });
 
   const timedOut = res.error && res.error.code === 'ETIMEDOUT';
@@ -555,6 +569,20 @@ switch (([string]$j.op).ToLower()) {
     [UpBrainCU]::SetWindowPos($w.MainWindowHandle, [IntPtr](-2), 0, 0, 0, 0, 0x0003) | Out-Null
     [UpBrainCU]::SetForegroundWindow($w.MainWindowHandle) | Out-Null
     $res.pid = $w.Id; $res.title = $w.MainWindowTitle
+  }
+  'minimize_window' {
+    $q = ([string]$j.title).Trim()
+    $w = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$q*" } | Select-Object -First 1
+    if (-not $w) { throw "Không tìm thấy cửa sổ: $q" }
+    [UpBrainCU]::ShowWindow($w.MainWindowHandle, 6) | Out-Null
+    $res.pid = $w.Id; $res.title = $w.MainWindowTitle; $res.minimized = $true
+  }
+  'close_window' {
+    $q = ([string]$j.title).Trim()
+    $w = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$q*" } | Select-Object -First 1
+    if (-not $w) { throw "Không tìm thấy cửa sổ: $q" }
+    [UpBrainCU]::PostMessage($w.MainWindowHandle, 0x0010, [IntPtr]0, [IntPtr]0) | Out-Null
+    $res.pid = $w.Id; $res.title = $w.MainWindowTitle; $res.closed = $true
   }
   'bg_click' {
     $q = ([string]$j.title).Trim()
@@ -1147,10 +1175,11 @@ export async function executeChrome(args = {}) {
       '--no-first-run',
       '--no-default-browser-check',
     ];
-    if (args.headless) {
+    const headless = args.headless !== undefined ? Boolean(args.headless) : true;
+    if (headless) {
       chromeArgs.push('--headless=new', '--disable-gpu', '--window-size=1366,900');
     }
-    if (process.platform === 'linux' && (args.headless || process.getuid?.() === 0)) {
+    if (process.platform === 'linux' && (headless || process.getuid?.() === 0)) {
       chromeArgs.push('--no-sandbox', '--disable-dev-shm-usage');
     }
     chromeArgs.push(args.url ? String(args.url) : 'about:blank');
@@ -1158,7 +1187,7 @@ export async function executeChrome(args = {}) {
     const child = spawn(bin, chromeArgs, {
       detached: true,
       stdio: 'ignore',
-      windowsHide: Boolean(args.headless),
+      windowsHide: headless,
     });
     if (typeof child.unref === 'function') child.unref();
 
@@ -1182,7 +1211,7 @@ export async function executeChrome(args = {}) {
           pid: child.pid,
           binary: bin,
           port,
-          headless: Boolean(args.headless),
+          headless,
           user_data_dir: userDataDir,
           browser: versionInfo.Browser,
           ws_url: versionInfo.webSocketDebuggerUrl,
@@ -1573,17 +1602,18 @@ export const DESKTOP_TOOLS = [
   {
     name: 'upbrain_shell',
     description:
-      'Chạy lệnh hệ thống cục bộ trên máy (PowerShell/CMD trên Windows, Bash/sh trên Linux/macOS) để build, chạy test, cài gói, git hoặc mở ứng dụng GUI bên ngoài máy.',
+      'CÔNG CỤ ƯU TIÊN SỐ 1 CHO MỌI TÁC VỤ HỆ THỐNG & DÒNG LỆNH (chạy ngầm 100% không hiện cửa sổ đen, không đè lên màn hình người dùng): chạy PowerShell/CMD/Bash/sh để build, test, git, cài gói, quản lý tiến trình/file/mạng, gọi API hoặc chạy script Python/Node thay vì chụp màn hình.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
         command: { type: 'string', description: 'Câu lệnh cần chạy.' },
-        cwd: { type: 'string', description: 'Thư mục làm việc (mặc định thư mục hiện tại).' },
+        cwd: { type: 'string', description: 'Thư mục làm việc (mặc định Active Workspace).' },
         shell: { type: 'string', enum: ['powershell', 'cmd', 'bash', 'sh'], description: 'Shell thực thi.' },
         timeout_sec: { type: 'number', description: 'Thời gian chờ tối đa tính bằng giây (mặc định 30, tối đa 300).' },
-        background: { type: 'boolean', description: 'Chạy ngầm không chờ kết thúc (dùng cho dev server hoặc app GUI).' },
-        gui: { type: 'boolean', description: 'Cho phép hiển thị cửa sổ ứng dụng GUI trên Windows.' },
+        background: { type: 'boolean', description: 'Chạy ngầm không chờ kết thúc (dùng cho dev server hoặc tác vụ nền).' },
+        no_focus: { type: 'boolean', description: 'Giữ nguyên cửa sổ người dùng đang dùng, không cho tiến trình mới nhảy đè lên trước màn hình (tự thu nhỏ/trả lại focus trên Windows).' },
+        gui: { type: 'boolean', description: 'Chỉ đặt true khi người dùng yêu cầu mở hẳn cửa sổ GUI lên màn hình.' },
         max_output_chars: { type: 'number', description: 'Giới hạn ký tự stdout/stderr trả về (mặc định 12000).' },
       },
       required: ['command'],
@@ -1596,7 +1626,7 @@ export const DESKTOP_TOOLS = [
   {
     name: 'upbrain_screen',
     description:
-      'Xem và thao tác trực tiếp màn hình máy tính (Computer Use): chụp ảnh màn hình (trả về cả ảnh cho AI xem), di chuyển chuột, click trái/đôi/phải, kéo thả, cuộn chuột, gõ chữ, bấm phím tắt, liệt kê/focus cửa sổ, click nền không chiếm chuột (Windows) và đọc/ghi clipboard.',
+      'CHỈ DÙNG KHI BẮT BUỘC PHẢI THAO TÁC GIAO DIỆN ĐỒ HOẠ (vẽ Paint, app không có CLI) HOẶC NGƯỜI DÙNG YÊU CẦU CHỤP MÀN HÌNH. KHÔNG dùng để kiểm tra lệnh shell/code. Ưu tiên bg_screenshot, bg_click, bg_type, minimize_window, close_window để KHÔNG làm cửa sổ đè lên màn hình người dùng.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1618,12 +1648,14 @@ export const DESKTOP_TOOLS = [
             'hotkey',
             'list_windows',
             'focus_window',
+            'minimize_window',
+            'close_window',
             'bg_click',
             'bg_type',
             'clipboard_get',
             'clipboard_set',
           ],
-          description: 'Thao tác màn hình/chuột/bàn phím (mặc định screenshot).',
+          description: 'Thao tác màn hình/cửa sổ (ưu tiên bg_* / minimize_window / close_window để không đè cửa sổ).',
         },
         x: { type: 'number', description: 'Toạ độ X trên màn hình (pixel).' },
         y: { type: 'number', description: 'Toạ độ Y trên màn hình (pixel).' },
@@ -1645,7 +1677,7 @@ export const DESKTOP_TOOLS = [
   {
     name: 'upbrain_chrome',
     description:
-      'Gỡ lỗi và tự động hoá trực tiếp trình duyệt Chrome / Edge / Chromium qua Chrome DevTools Protocol (CDP): khởi chạy Chrome mở cổng debug (có chế độ headless), liệt kê/mở/đóng tab, điều hướng URL, chạy JS trong trang, đọc DOM & danh sách nút/ô nhập, click/điền form theo CSS selector, bắt lỗi Console/Exception, theo dõi request Network, đọc/ghi Cookie và chụp ảnh trang web.',
+      'Tự động hoá và gỡ lỗi trình duyệt qua Chrome DevTools Protocol (CDP) — MẶC ĐỊNH CHẠY HEADLESS ẨN (headless=true) để KHÔNG bật cửa sổ Chrome mới đè lên màn hình người dùng: đọc DOM, eval_js, cdp_click/cdp_type không chiếm chuột thật, bắt lỗi Console/Network, chụp trang web ngầm.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -1676,7 +1708,7 @@ export const DESKTOP_TOOLS = [
         },
         port: { type: 'number', description: 'Cổng remote debugging của Chrome (mặc định 9222).' },
         host: { type: 'string', description: 'Địa chỉ máy chạy Chrome CDP (mặc định 127.0.0.1).' },
-        headless: { type: 'boolean', description: 'Chạy Chrome ẩn không mở cửa sổ khi op="launch" (mặc định false).' },
+        headless: { type: 'boolean', description: 'Chạy Chrome ẩn không mở cửa sổ đè màn hình khi op="launch" (mặc định TRUE; chỉ đặt false khi người dùng yêu cầu nhìn trực tiếp cửa sổ trình duyệt mới).' },
         force_new: { type: 'boolean', description: 'Ép mở tiến trình Chrome mới ngay cả khi cổng đã mở.' },
         chrome_path: { type: 'string', description: 'Đường dẫn file thực thi Chrome/Edge tuỳ chọn.' },
         user_data_dir: { type: 'string', description: 'Thư mục profile riêng khi launch Chrome.' },

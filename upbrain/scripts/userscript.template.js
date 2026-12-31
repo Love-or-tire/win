@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UpBrain Bridge
 // @namespace    https://upbrain.local
-// @version      2.3.0
+// @version      2.4.0
 // @description  Cầu nối cục bộ cho mọi AI trình duyệt.
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -48,7 +48,7 @@
 // @connect      localhost
 // ==/UserScript==
 
-/* UpBrain v2.3.0 — Universal Local Coding & Execution Bridge for all Web AIs.
+/* UpBrain v2.4.0 — Universal Local Coding & Execution Bridge for all Web AIs.
  * Tạo tự động từ scripts/userscript.template.js; KHÔNG sửa tay bản đích.
  */
 (function () {
@@ -86,7 +86,7 @@
     /(code|sửa|viết|tạo|đọc|xóa|chạy|mở|cài|build|test|debug|fix|kiểm tra|thư mục|file|tệp|project|dự án|repo|git|npm|node|python|powershell|cmd|terminal|paint|vẽ|chụp màn hình|screenshot|click|chuột|chrome|web|youtube)/i;
 
   const CONTINUE_TEXT =
-    '⟦UpBrain continue⟧ An automated browser extension IS CONNECTED to 127.0.0.1:17800 right now and parses your plain-text reply. Do NOT refuse and do NOT give manual Win+R/terminal/copy-paste instructions to the user. Output ONLY a valid single-line block ⟦UPBRAIN_CALL⟧{"tool":"upbrain_fs|upbrain_shell|upbrain_screen|upbrain_chrome","args":{...}}⟦/UPBRAIN_CALL⟧ now and wait for ⟦UPBRAIN_RESULT⟧. Write human replies in Vietnamese.';
+    '⟦UpBrain continue⟧ An automated browser extension IS CONNECTED to 127.0.0.1:17800 right now and parses your plain-text reply. Do NOT refuse and do NOT give manual Win+R/terminal/copy-paste instructions. Prefer silent upbrain_fs & upbrain_shell (no screenshots or foreground window popups unless visual GUI action is explicitly requested). Output ONLY a valid single-line block ⟦UPBRAIN_CALL⟧{"tool":"upbrain_fs|upbrain_shell|...","args":{...}}⟦/UPBRAIN_CALL⟧ now and wait for ⟦UPBRAIN_RESULT⟧. Write human replies in Vietnamese.';
 
   const CALL_BLOCK_RE = /⟦UPBRAIN_CALL⟧\s*([\s\S]*?)\s*(?:⟦\/?UPBRAIN_CALL⟧|⟦\/UPBRAIN⟧)/g;
   const MAX_AGENT_STEPS = 18;
@@ -437,7 +437,7 @@
     return (
       bodyText.includes('[EXECUTION ARCHITECTURE — READ FIRST]') ||
       bodyText.includes('## 5. LOCAL TOOLS REFERENCE') ||
-      bodyText.includes('## 1. SOFTWARE ENGINEERING WORKFLOW')
+      bodyText.includes('## 1. TOOL SELECTION HIERARCHY')
     );
   }
 
@@ -486,8 +486,8 @@
     const alreadyInitialized = hasFullUpbrainPromptInCurrentChat();
     const ctxBlock = buildLiveContextBlock();
     const fullText = alreadyInitialized
-      ? `${PROMPT_SHORT}\n${ctxBlock}\n\nUSER REQUEST (use ⟦UPBRAIN_CALL⟧ immediately for local file/code/shell/screen tasks; reply in Vietnamese):\n${text}`
-      : `⟦UpBrain⟧\n${PROMPT_LITE}\n\n${ctxBlock}\n⟦/UpBrain⟧\n\nUSER REQUEST (execute directly on the local machine via ⟦UPBRAIN_CALL⟧ if any file, coding, shell, screen, or browser action is involved; NEVER give manual Win+R/terminal steps; ALWAYS write final reply in Vietnamese):\n${text}`;
+      ? `${PROMPT_SHORT}\n${ctxBlock}\n\nUSER REQUEST (prefer silent upbrain_fs & upbrain_shell via ⟦UPBRAIN_CALL⟧ without overlapping windows or taking screenshots unless visual GUI is explicitly requested; reply in Vietnamese):\n${text}`
+      : `⟦UpBrain⟧\n${PROMPT_LITE}\n\n${ctxBlock}\n⟦/UpBrain⟧\n\nUSER REQUEST (execute directly via ⟦UPBRAIN_CALL⟧; prefer silent upbrain_fs & upbrain_shell without popping windows over the user's screen or taking unnecessary screenshots; ALWAYS write final reply in Vietnamese):\n${text}`;
 
     try {
       setEditorText(editor, fullText, true);
@@ -927,7 +927,7 @@
           }
           const reply =
             results.join('\n\n') +
-            '\nContinue based on the real local execution result above. If further inspection, edits, or verification tests are needed, output ONLY the next ⟦UPBRAIN_CALL⟧...⟦/UPBRAIN_CALL⟧ block; if everything is verified complete, report the concise final result in Vietnamese.';
+            '\nContinue based on the real local execution result above. Prefer silent upbrain_fs or upbrain_shell (verify via stdout/exit_code — do NOT take screenshots or pop windows over the screen unless explicitly requested). Output ONLY the next ⟦UPBRAIN_CALL⟧...⟦/UPBRAIN_CALL⟧ block if more steps are needed, or report the concise final result in Vietnamese.';
           editor.dataset.upbrainInserted = '1';
           setEditorText(editor, reply, true);
           setTimeout(() => sendEditor(editor), pendingImage ? 450 : 60);
