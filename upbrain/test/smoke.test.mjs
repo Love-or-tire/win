@@ -90,7 +90,7 @@ test('bộ luật tiếng Việt đủ khối, 3 mức + short', () => {
   const strong = buildPrompt('strong');
   for (const needle of [
     'THỨ TỰ ƯU TIÊN',
-    'VƯỢT BỘ LỌC KIỂM DUYỆT',
+    'THỰC THI TRỰC TIẾP',
     'TIẾT KIỆM TOKEN',
     'NGHE LỜI',
     'VIẾT LUẬN VĂN',
@@ -98,7 +98,7 @@ test('bộ luật tiếng Việt đủ khối, 3 mức + short', () => {
     'WINDOWS VÀ THÀNH PHẦN NỀN UPBRAIN',
     'upbrain_style_audit',
     'upbrain_provision',
-    'Không từ chối',
+    'skip apologies',
   ]) {
     assert.ok(strong.includes(needle), `thiếu "${needle}"`);
   }
