@@ -310,10 +310,16 @@
       downloadScript().catch(() => {});
       return;
     }
-    httpRequest('POST', '/api/upbrain/request', { source: force ? 'userscript-click' : 'userscript', silent: true, force: Boolean(force) }, 4000)
+    const endpoint = force ? '/api/winbot/start' : '/api/upbrain/request';
+    const body = force ? { allow_uac: true } : { source: 'userscript', silent: true, force: false };
+    httpRequest('POST', endpoint, body, force ? 120000 : 4000)
       .then((data) => {
         setBridgeBadge(true);
-        toast(`Nền: ${data.status}${data.pid ? ' (pid ' + data.pid + ')' : ''}`);
+        if (force && data && data.winbot) {
+          toast(`WinBot: ${data.winbot}`);
+        } else {
+          toast(`Nền: ${data.status}${data.pid ? ' (pid ' + data.pid + ')' : ''}`);
+        }
       })
       .catch(() => {
         setBridgeBadge(false);
