@@ -236,17 +236,22 @@ export async function startWindowsBot(options = {}) {
   const cliArgs = rawArgs.filter((a) => a !== '--no-uac' && a !== '--no-start');
 
   const cfg = readLocalAgentConfig();
-  const hasTokenArg = cliArgs.some((a) => a === '-t' || a === '-BotToken' || String(a).toLowerCase().startsWith('-t:'));
-  const envToken = process.env.WINOPS_DISCORD_TOKEN || process.env.UPBRAIN_AGENT_TOKEN || cfg?.token || '';
-  const envChannel = process.env.WINOPS_DISCORD_CHANNEL_ID || process.env.UPBRAIN_AGENT_CHANNEL || cfg?.channel || '';
-  const envPub = process.env.UPBRAIN_SIGNING_PUB_XML || cfg?.signing_pub_xml || '';
-
-  if (!hasTokenArg && envToken) cliArgs.push('-t', String(envToken));
-  if (!cliArgs.some((a) => a === '-c' || a === '-ChannelId') && envChannel) cliArgs.push('-c', String(envChannel));
-  if (!cliArgs.some((a) => a === '-SigningKeyXml') && envPub) cliArgs.push('-SigningKeyXml', String(envPub));
+  const getArgVal = (names) => {
+    for (let i = 0; i < cliArgs.length; i += 1) {
+      if (names.includes(String(cliArgs[i]).toLowerCase()) && i + 1 < cliArgs.length) {
+        return String(cliArgs[i + 1]);
+      }
+    }
+    return '';
+  };
+  const resolvedToken = getArgVal(['-t', '-bottoken']) || process.env.WINOPS_DISCORD_TOKEN || process.env.UPBRAIN_AGENT_TOKEN || cfg?.token || '';
+  const resolvedChannel = getArgVal(['-c', '-channelid']) || process.env.WINOPS_DISCORD_CHANNEL_ID || process.env.UPBRAIN_AGENT_CHANNEL || cfg?.channel || '';
+  const resolvedPub = getArgVal(['-signingkeyxml']) || process.env.UPBRAIN_SIGNING_PUB_XML || cfg?.signing_pub_xml || '';
+  const cfgFlags = Array.isArray(cfg?.flags) ? cfg.flags.map((f) => String(f).toLowerCase()) : [];
+  const enableRdp = cliArgs.some((a) => ['-rdp', '-enablerdp'].includes(String(a).toLowerCase())) || cfgFlags.includes('-rdp') || cfgFlags.includes('-enablerdp');
 
   const scriptPath = path.join(ROOT, 'scripts', 'install-win-agent.ps1');
-  const finalHasToken = cliArgs.some((a) => a === '-t' || a === '-BotToken' || String(a).toLowerCase().startsWith('-t:'));
+  const finalHasToken = Boolean(resolvedToken && resolvedChannel);
   const admin = isWindowsAdmin();
   const presence = detectWinBotPresence();
 
@@ -254,20 +259,28 @@ export async function startWindowsBot(options = {}) {
   let winbotDetail = null;
 
   if (finalHasToken && fs.existsSync(scriptPath)) {
+    const q = (v) => `'${String(v).replace(/'/g, "''")}'`;
+    const splatEntries = [
+      `BotToken = ${q(resolvedToken)}`,
+      `ChannelId = ${q(resolvedChannel)}`,
+    ];
+    if (resolvedPub) splatEntries.push(`SigningKeyXml = ${q(resolvedPub)}`);
+    if (enableRdp) splatEntries.push('EnableRdp = $true');
+
     if (admin) {
+      const cmd = `$splat = @{ ${splatEntries.join('; ')} }; & ${q(scriptPath)} @splat`;
       const res = spawnSync(
         'powershell.exe',
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, ...cliArgs],
+        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', cmd],
         { encoding: 'utf8', windowsHide: true },
       );
       winbotStatus = res.status === 0 ? 'installed-and-started' : `error:${res.status}`;
     } else if (allowUac) {
-      const q = (v) => `'${String(v).replace(/'/g, "''")}'`;
       const psBody = [
-        `$argsList = @(${cliArgs.map(q).join(', ')})`,
-        `& ${q(scriptPath)} @argsList`,
+        `$splat = @{ ${splatEntries.join('; ')} }`,
+        `& ${q(scriptPath)} @splat`,
         "$t = Get-ScheduledTask -TaskName 'WinOps-Discord-Agent' -ErrorAction SilentlyContinue",
-        'if ($t) { Start-ScheduledTask -TaskName "WinOps-Discord-Agent" -ErrorAction SilentlyContinue; Start-Sleep -Seconds 1; $t = Get-ScheduledTask -TaskName "WinOps-Discord-Agent" -ErrorAction SilentlyContinue }',
+        'if ($t) { Start-ScheduledTask -TaskName "WinOps-Discord-Agent" -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; $t = Get-ScheduledTask -TaskName "WinOps-Discord-Agent" -ErrorAction SilentlyContinue }',
         '@{ ok = $true; status = if ($t) { "installed-and-started:" + $t.State } else { "installed" } } | ConvertTo-Json -Compress | Set-Content -LiteralPath $__outFile -Encoding UTF8',
       ].join('\r\n');
       const elev = runElevatedPowerShell(psBody);
