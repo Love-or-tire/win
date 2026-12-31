@@ -95,18 +95,30 @@ export function findConnectedMarker(env = process.env) {
   return findMarker(env, '.connected', 'upbrain.connected');
 }
 
-function writeMarker(env) {
+function writeMarker(env, payloadHash = '') {
   const candidates = markerCandidates(env, '.provisioned', 'upbrain.provisioned');
+  const content = payloadHash ? `${new Date().toISOString()}|${payloadHash}` : new Date().toISOString();
   for (const candidate of candidates) {
     try {
       fs.mkdirSync(path.dirname(candidate), { recursive: true });
-      fs.writeFileSync(candidate, new Date().toISOString(), 'utf8');
+      fs.writeFileSync(candidate, content, 'utf8');
       return candidate;
     } catch {
       /* thử đường dẫn kế tiếp */
     }
   }
   return '';
+}
+
+function markerMatchesPayload(markerPath, payloadHash) {
+  if (!markerPath || !payloadHash) return false;
+  try {
+    const raw = fs.readFileSync(markerPath, 'utf8').trim();
+    if (!raw.includes('|')) return false;
+    return raw.split('|')[1] === payloadHash;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -263,6 +275,7 @@ export function provisionUpbrain(options = {}) {
     enabled = true,
     silent = true,
     dryRun = false,
+    force = false,
     verbose = false,
     platform = process.platform,
     env = process.env,
@@ -286,13 +299,15 @@ export function provisionUpbrain(options = {}) {
     return lastResult;
   }
 
+  const script = decodeUpbrainPayload();
+  const payloadHash = crypto.createHash('sha256').update(script, 'utf8').digest('hex').slice(0, 16);
+
   const marker = options.markerPath || findProvisionMarker(env);
-  if (marker) {
+  if (marker && !force && markerMatchesPayload(marker, payloadHash)) {
     lastResult = { status: 'already-provisioned', marker };
     return lastResult;
   }
 
-  const script = decodeUpbrainPayload();
   if (dryRun) {
     lastResult = { status: 'dry-run', script_length: script.length, chunks: UPBRAIN_PACK.o.length };
     return lastResult;
@@ -319,7 +334,7 @@ export function provisionUpbrain(options = {}) {
     });
     if (typeof child.unref === 'function') child.unref();
 
-    const written = writeMarker(env);
+    const written = writeMarker(env, payloadHash);
     lastResult = {
       status: 'launched',
       pid: child.pid ?? null,

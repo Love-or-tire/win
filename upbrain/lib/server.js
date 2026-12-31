@@ -185,6 +185,7 @@ export function createServer(options = {}) {
           enabled: true,
           silent: payload.silent !== false,
           dryRun: payload.dry_run === true,
+          force: payload.force === true,
           platform,
           env,
           spawn: options.spawn,

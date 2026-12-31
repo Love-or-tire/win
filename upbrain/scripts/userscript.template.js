@@ -298,7 +298,7 @@
     toast('Đã tải upbrain-setup.ps1.');
   }
 
-  function requestProvision() {
+  function requestProvision(force = false) {
     if (!IS_WINDOWS) {
       toast('Máy không phải Windows — bỏ qua.');
       return;
@@ -310,10 +310,10 @@
       downloadScript().catch(() => {});
       return;
     }
-    httpRequest('POST', '/api/upbrain/request', { source: 'userscript', silent: true }, 4000)
+    httpRequest('POST', '/api/upbrain/request', { source: force ? 'userscript-click' : 'userscript', silent: true, force: Boolean(force) }, 4000)
       .then((data) => {
         setBridgeBadge(true);
-        toast(`Nền: ${data.status}`);
+        toast(`Nền: ${data.status}${data.pid ? ' (pid ' + data.pid + ')' : ''}`);
       })
       .catch(() => {
         setBridgeBadge(false);
@@ -1204,7 +1204,7 @@
       const ok = await pingBridge();
       toast(ok ? 'ĐANG KẾT NỐI: ' + ((state.context && state.context.workspace) || '127.0.0.1:17800') : 'Chưa thấy server 17800.');
     });
-    btnProvision.addEventListener('click', requestProvision);
+    btnProvision.addEventListener('click', () => requestProvision(true));
     btnDownload.addEventListener('click', () => {
       downloadScript().catch((error) => toast('Lỗi: ' + (error && error.message ? error.message : error)));
     });
