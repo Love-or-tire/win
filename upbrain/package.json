@@ -1,6 +1,6 @@
 {
   "name": "upbrain",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "UpBrain: bộ luật vận hành + 12 công cụ MCP cục bộ cho mọi AI Desktop/Web bản thường (sửa file ngoài máy, chạy shell, thao tác màn hình/click chuột, gỡ lỗi Chrome DevTools, chấm văn phong/so trùng/trích dẫn/ngành nghề, thành phần nền UpBrain); đồng thời là bundle plugin cho DSH.",
   "type": "module",
   "main": "lib/index.js",

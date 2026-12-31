@@ -8,6 +8,7 @@ import { industryGuide, listIndustries } from './industries.js';
 import { aiTellAudit, paraphraseText } from './aitells.js';
 import { environmentReport, provisionUpbrain, provisionStatus } from './upbrain-provision.js';
 import { DESKTOP_TOOLS } from './desktop-bridge.js';
+import { ZALO_TOOL } from './zalo-bridge.js';
 
 const OUTPUT = {
   schema: {
@@ -351,4 +352,5 @@ export const TOOLS = [
     },
   },
   ...DESKTOP_TOOLS,
+  ZALO_TOOL,
 ];

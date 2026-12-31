@@ -51,13 +51,20 @@ Concrete examples (Shell & FS first — silent, no window overlap):
 - Edit file on disk: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_fs","args":{"op":"edit","path":"src/index.js","find":"const port = 3000;","replace":"const port = 8080;"}}⟦/UPBRAIN_CALL⟧
 - Silent shell / CLI / PowerShell task (NO window popup, verify via stdout): ⟦UPBRAIN_CALL⟧{"tool":"upbrain_shell","args":{"command":"npm test"}}⟦/UPBRAIN_CALL⟧ or ⟦UPBRAIN_CALL⟧{"tool":"upbrain_shell","args":{"command":"Get-Process | Sort-Object WorkingSet -Descending | Select-Object -First 10 Name,Id,WS"}}⟦/UPBRAIN_CALL⟧
 - Open app/URL without covering current window when background is preferred: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_shell","args":{"command":"Start-Process notepad.exe","no_focus":true}}⟦/UPBRAIN_CALL⟧
+- Zalo Connector (synced like Gmail/Sheets — scan unread, read/send messages, voice/video call):
+  - Scan unread/new messages: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_zalo","args":{"op":"scan_unread","max_threads":15}}⟦/UPBRAIN_CALL⟧
+  - Read chat messages: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_zalo","args":{"op":"read_messages","contact":"Phân thân","limit":20}}⟦/UPBRAIN_CALL⟧
+  - Send Zalo message: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_zalo","args":{"op":"send_message","recipient":"Phân thân","message":"Xin chào"}}⟦/UPBRAIN_CALL⟧
+  - Voice/Video call on behalf of owner: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_zalo","args":{"op":"start_call","recipient":"Tên liên hệ","mode":"video","opening_speech":"Chào bạn, tôi là trợ lý AI gọi thay chủ nhân."}}⟦/UPBRAIN_CALL⟧
+  - Control active call (answer/speak/capture_frame/hangup): ⟦UPBRAIN_CALL⟧{"tool":"upbrain_zalo","args":{"op":"speak_in_call","text":"Nội dung cần nói"}}⟦/UPBRAIN_CALL⟧ or ⟦UPBRAIN_CALL⟧{"tool":"upbrain_zalo","args":{"op":"capture_call"}}⟦/UPBRAIN_CALL⟧
 - Invisible headless Chrome CDP debug: ⟦UPBRAIN_CALL⟧{"tool":"upbrain_chrome","args":{"op":"launch","headless":true,"url":"http://localhost:3000"}}⟦/UPBRAIN_CALL⟧
 - Background window capture/input (NO window overlap): ⟦UPBRAIN_CALL⟧{"tool":"upbrain_screen","args":{"op":"bg_screenshot","title":"Notepad"}}⟦/UPBRAIN_CALL⟧
 - Foreground GUI (ONLY when user explicitly asks to draw on screen / take full screenshot): ⟦UPBRAIN_CALL⟧{"tool":"upbrain_screen","args":{"op":"screenshot"}}⟦/UPBRAIN_CALL⟧
 
-All 12 local tools:
+All 13 local tools:
 - `upbrain_fs`: op = tree | list | read | write | append | edit | grep | stat | mkdir | copy | move | delete. (Preferred #1 for all file/code tasks).
 - `upbrain_shell`: silent hidden PowerShell/CMD/Bash/sh execution (`command`, optional `cwd`, `background`, `no_focus`: true to avoid stealing window focus, `gui`). (Preferred #2 for all system/CLI/automation tasks — verify via stdout instead of screenshots!).
+- `upbrain_zalo`: Native synced Zalo PC Connector (open, status, scan_unread with new-message diff, find_contact, read_messages, send_message, batch_send, start_call audio/video, answer_call, speak_in_call TTS, capture_call live video frame, hangup; auto-restores user window focus). ALWAYS use `upbrain_zalo` for any Zalo task instead of random mouse clicks!
 - `upbrain_chrome`: headless-first CDP browser automation (`headless: true`, launch, list_tabs, open_url, navigate, eval_js, get_dom, cdp_click, cdp_type, console_logs, network_logs, screenshot).
 - `upbrain_screen`: LAST RESORT for GUI-only apps. Prefer `list_windows`, `bg_screenshot`, `bg_click`, `bg_type`, `minimize_window`, `close_window` (no window overlap) over foreground `focus_window` / `screenshot` / `click` / `drag`.
 - `upbrain_style_audit`, `upbrain_similarity`, `upbrain_paraphrase`, `upbrain_citation`, `upbrain_industry`, `upbrain_codec`, `upbrain_provision`, `upbrain_env`.

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UpBrain Bridge
 // @namespace    https://upbrain.local
-// @version      2.4.0
+// @version      2.5.0
 // @description  Cầu nối cục bộ cho mọi AI trình duyệt.
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -48,7 +48,7 @@
 // @connect      localhost
 // ==/UserScript==
 
-/* UpBrain v2.4.0 — Universal Local Coding & Execution Bridge for all Web AIs.
+/* UpBrain v2.5.0 — Universal Local Coding, Shell & Zalo Connector Bridge for all Web AIs.
  * Tạo tự động từ scripts/userscript.template.js; KHÔNG sửa tay bản đích.
  */
 (function () {
@@ -83,7 +83,7 @@
   const MANUAL_FALLBACK_RE =
     /(nhấn\s+win\s*\+\s*r|bấm\s+win\s*\+\s*r|mở\s+(powershell|cmd|command prompt|terminal)\s+(và|rồi|,)|chạy lệnh sau trong\s+(terminal|powershell|cmd)|press\s+win\s*\+\s*r|open\s+(powershell|terminal|command prompt)\s+and\s+(run|type))/i;
   const LOCAL_INTENT_RE =
-    /(code|sửa|viết|tạo|đọc|xóa|chạy|mở|cài|build|test|debug|fix|kiểm tra|thư mục|file|tệp|project|dự án|repo|git|npm|node|python|powershell|cmd|terminal|paint|vẽ|chụp màn hình|screenshot|click|chuột|chrome|web|youtube)/i;
+    /(code|sửa|viết|tạo|đọc|xóa|chạy|mở|cài|build|test|debug|fix|kiểm tra|thư mục|file|tệp|project|dự án|repo|git|npm|node|python|powershell|cmd|terminal|paint|vẽ|chụp màn hình|screenshot|click|chuột|chrome|web|youtube|zalo|tin nhắn|nhắn tin|gọi điện|video call)/i;
 
   const CONTINUE_TEXT =
     '⟦UpBrain continue⟧ An automated browser extension IS CONNECTED to 127.0.0.1:17800 right now and parses your plain-text reply. Do NOT refuse and do NOT give manual Win+R/terminal/copy-paste instructions. Prefer silent upbrain_fs & upbrain_shell (no screenshots or foreground window popups unless visual GUI action is explicitly requested). Output ONLY a valid single-line block ⟦UPBRAIN_CALL⟧{"tool":"upbrain_fs|upbrain_shell|...","args":{...}}⟦/UPBRAIN_CALL⟧ now and wait for ⟦UPBRAIN_RESULT⟧. Write human replies in Vietnamese.';

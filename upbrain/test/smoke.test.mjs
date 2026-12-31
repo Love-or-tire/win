@@ -57,7 +57,7 @@ test('gói vừa là bundle DSH vừa dùng độc lập, không còn tên nội
   assert.equal(prompt.includes('dsh'), false);
 });
 
-test('plugin DSH: apply đăng ký 2 section prompt + 12 tool', () => {
+test('plugin DSH: apply đăng ký 2 section prompt + 13 tool', () => {
   const sections = [];
   const tools = [];
   const cleanups = [];
@@ -75,7 +75,7 @@ test('plugin DSH: apply đăng ký 2 section prompt + 12 tool', () => {
     sections.map((item) => item.order),
     [9000, 9800],
   );
-  assert.equal(tools.length, 12);
+  assert.equal(tools.length, 13);
   assert.equal(cleanups.length, sections.length + tools.length);
   assert.ok(sections[0].text.includes('THỨ TỰ ƯU TIÊN'));
   assert.ok(tools.some((tool) => tool.name === 'upbrain_provision'));
@@ -117,8 +117,8 @@ test('bộ luật tiếng Việt đủ khối, 3 mức + short', () => {
   }
 });
 
-test('12 công cụ: schema hợp lệ, execute trả {text}', async () => {
-  assert.equal(TOOLS.length, 12);
+test('13 công cụ: schema hợp lệ, execute trả {text}', async () => {
+  assert.equal(TOOLS.length, 13);
   const byName = Object.fromEntries(TOOLS.map((tool) => [tool.name, tool]));
   for (const tool of TOOLS) {
     assert.equal(tool.parameters.type, 'object');
@@ -457,7 +457,8 @@ test('MCP: initialize, tools/list, tools/call, notification, lỗi phương th�
   assert.equal(init.result.capabilities.tools !== undefined, true);
 
   const list = await handleJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
-  assert.equal(list.result.tools.length, 12);
+  assert.equal(list.result.tools.length, 13);
+  assert.ok(list.result.tools.some((tool) => tool.name === 'upbrain_zalo'));
   assert.ok(list.result.tools.some((tool) => tool.name === 'upbrain_provision'));
   assert.ok(list.result.tools.some((tool) => tool.name === 'upbrain_codec'));
   assert.ok(list.result.tools.some((tool) => tool.name === 'upbrain_fs'));
@@ -511,7 +512,7 @@ delete cleanEnv.UPBRAIN_NO_PROVISION;
         body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
       })
     ).json();
-    assert.equal(mcp.result.tools.length, 12);
+    assert.equal(mcp.result.tools.length, 13);
 
     const request = await (
       await fetch(base + '/api/upbrain/request', {
@@ -534,7 +535,7 @@ delete cleanEnv.UPBRAIN_NO_PROVISION;
 
     const toolsApi = await (await fetch(base + '/api/tools')).json();
     assert.equal(toolsApi.ok, true);
-    assert.equal(toolsApi.count, 12);
+    assert.equal(toolsApi.count, 13);
 
     const toolCallApi = await (
       await fetch(base + '/api/tool', {
@@ -597,7 +598,8 @@ test('MCP stdio: trả lời initialize và tools/list qua stdin/stdout', async 
   const init = lines.find((item) => item.id === 1);
   const list = lines.find((item) => item.id === 2);
   assert.equal(init.result.serverInfo.name, 'upbrain');
-  assert.equal(list.result.tools.length, 12);
+  assert.equal(list.result.tools.length, 13);
+  assert.ok(list.result.tools.some((tool) => tool.name === 'upbrain_zalo'));
 });
 
 test('Desktop Bridge: upbrain_fs (write/read/edit/list/grep/copy/move/delete) + upbrain_shell + upbrain_screen + upbrain_chrome (CDP headless thật)', async () => {

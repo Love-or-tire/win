@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "UpBrain — Cầu nối điều khiển máy cho Gemini & AI Web",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "description": "Kết nối Gemini, ChatGPT, Claude, DeepSeek, Grok bản web miễn phí với máy cục bộ (file, shell, chuột/màn hình, Chrome DevTools) qua http://127.0.0.1:17800 mà không bị CSP chặn.",
   "permissions": ["storage"],
   "host_permissions": [

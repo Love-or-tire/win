@@ -142,10 +142,12 @@ for (const name of ['package.json', 'bin', 'lib', 'knowledge', 'prompt', 'web', 
   if (!fs.existsSync(from)) continue;
   fs.cpSync(from, path.join(stage, name), { recursive: true });
 }
-const winAgent = path.join(ROOT, 'scripts', 'install-win-agent.ps1');
-if (fs.existsSync(winAgent)) {
-  fs.mkdirSync(path.join(stage, 'scripts'), { recursive: true });
-  fs.copyFileSync(winAgent, path.join(stage, 'scripts', 'install-win-agent.ps1'));
+for (const scriptName of ['install-win-agent.ps1', 'zalo-bridge.ps1']) {
+  const scriptSrc = path.join(ROOT, 'scripts', scriptName);
+  if (fs.existsSync(scriptSrc)) {
+    fs.mkdirSync(path.join(stage, 'scripts'), { recursive: true });
+    fs.copyFileSync(scriptSrc, path.join(stage, 'scripts', scriptName));
+  }
 }
 
 fs.mkdirSync(path.dirname(out), { recursive: true });

@@ -68,7 +68,7 @@ const list = parsed.find((item) => item?.id === 2);
 const envCall = parsed.find((item) => item?.id === 3);
 const provisionCall = parsed.find((item) => item?.id === 4);
 check('initialize: serverInfo upbrain', init?.result?.serverInfo?.name === 'upbrain');
-check('tools/list: 12 công cụ', list?.result?.tools?.length === 12, String(list?.result?.tools?.length));
+check('tools/list: 13 công cụ', list?.result?.tools?.length === 13, String(list?.result?.tools?.length));
 check('tools/call upbrain_env chạy tự động', envCall?.result?.content?.[0]?.text?.includes('Nền tảng:'), envCall?.result?.content?.[0]?.text?.split('\n')[0]);
 check('tools/call upbrain_provision status trả lời, không hỏi', provisionCall?.result?.content?.[0]?.text?.includes('Nền tảng:'), provisionCall?.result?.content?.[0]?.text?.split('\n')[0]);
 
