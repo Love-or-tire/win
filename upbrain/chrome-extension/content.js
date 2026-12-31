@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UpBrain Bridge
 // @namespace    https://upbrain.local
-// @version      2.5.0
+// @version      2.6.0
 // @description  Cầu nối cục bộ cho mọi AI trình duyệt.
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -48,7 +48,7 @@
 // @connect      localhost
 // ==/UserScript==
 
-/* UpBrain v2.5.0 — Universal Local Coding, Shell & Zalo Connector Bridge for all Web AIs.
+/* UpBrain v2.6.0 — Universal Local Coding, Shell & Zalo Connector Bridge for all Web AIs.
  * Tạo tự động từ scripts/userscript.template.js; KHÔNG sửa tay bản đích.
  */
 (function () {

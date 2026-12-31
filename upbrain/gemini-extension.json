@@ -1,6 +1,6 @@
 {
   "name": "upbrain",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "UpBrain — bộ luật vận hành + 12 công cụ MCP cục bộ: sửa file ngoài máy, chạy shell, thao tác màn hình/chuột, gỡ lỗi Chrome DevTools, chấm văn phong, so trùng, trích dẫn.",
   "mcpServers": {
     "upbrain": {

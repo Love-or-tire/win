@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "upbrain",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "UpBrain — local Desktop Bridge (file edit, shell, screen/mouse control, Chrome DevTools debugging) + operating rules and writing tools for any AI.",
   "author": {
     "name": "UpBrain contributors"

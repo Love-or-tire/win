@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UpBrain Agent Bridge cho chat web (bản thường)
 // @namespace    https://upbrain.local
-// @version      2.5.0
+// @version      2.6.0
 // @description  Biến mọi AI bản chat miễn phí thành Agent điều khiển máy cục bộ (sửa file, chạy shell, thao tác màn hình/chuột, gỡ lỗi Chrome) + bộ luật UpBrain.
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*
@@ -23,6 +23,26 @@
 // @match        https://*.antigravity.google/*
 // @match        http://127.0.0.1:17800/*
 // @match        http://localhost:17800/*
+// @match        https://*.chatgpt.com/*
+// @match        https://*.claude.ai/*
+// @match        https://*.gemini.google.com/*
+// @match        https://*.grok.com/*
+// @match        https://*.deepseek.com/*
+// @match        https://*.copilot.microsoft.com/*
+// @match        https://chat.bing.com/*
+// @match        https://www.bing.com/chat*
+// @match        https://*.qwen.ai/*
+// @match        https://chat.qwenlm.ai/*
+// @match        https://tongyi.aliyun.com/*
+// @match        https://*.tongyi.com/*
+// @match        https://*.doubao.com/*
+// @match        https://*.chatglm.cn/*
+// @match        https://*.perplexity.ai/*
+// @match        https://*.mistral.ai/*
+// @match        https://*.kimi.com/*
+// @match        https://*.meta.ai/*
+// @match        https://*.openrouter.ai/*
+// @match        https://*.poe.com/*
 // @run-at       document-idle
 // @grant        GM_getValue
 // @grant        GM_setValue

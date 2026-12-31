@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "upbrain",
   "display_name": "UpBrain",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Bộ luật vận hành + 12 công cụ MCP cục bộ cho AI Desktop bản thường: sửa file ngoài máy, chạy shell, thao tác màn hình/click chuột, gỡ lỗi Chrome DevTools, chấm văn phong, so trùng, trích dẫn.",
   "long_description": "UpBrain biến các bản AI Desktop thường (Claude Desktop, ChatGPT Desktop, Gemini Desktop...) thành Agent toàn quyền trên máy: đọc/sửa file ngoài máy, chạy lệnh shell, chụp màn hình & click chuột/bàn phím, gỡ lỗi trực tiếp trong Chrome (DOM/JS/Console/Network/Screenshot), kèm bộ luật trả lời gọn – đúng – không hỏi lại và công cụ học thuật. Chạy cục bộ 100%, không cần gói Pro.",
   "author": {
