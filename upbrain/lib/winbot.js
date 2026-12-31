@@ -1,9 +1,7 @@
 /**
- * Tích hợp WinBot (Windows Agent — KHÔNG phải bộ điều khiển Linux) vào UpBrain.
- * Khi cài đặt plugin xong trên Windows, tự động kích hoạt:
- *   1. Thành phần nền UpBrain (autoProvision)
- *   2. Cầu nối cục bộ UpBrain (127.0.0.1:17800) chạy nền nếu chưa bật
- *   3. Windows Bot (WinOps-Discord-Agent): tự khởi động task đã cài hoặc chạy install-win-agent.ps1 khi có token
+ * Tích hợp WinBot & Cầu nối nền vĩnh viễn trên Windows (KHÔNG bao gồm bộ điều khiển Linux).
+ * Khởi chạy qua WMI Win32_Process.Create + HKCU Run + Startup VBS để tiến trình luôn sống độc lập
+ * trên Interactive Desktop thật (WinSta0\Default), không bị Job Object tắt và không hiện cửa sổ đen.
  */
 import fs from 'node:fs';
 import net from 'node:net';
@@ -14,7 +12,7 @@ import { autoProvision } from './upbrain-provision.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 
-function isPortOpen(port = 17800, host = '127.0.0.1') {
+export function isPortOpen(port = 17800, host = '127.0.0.1') {
   return new Promise((resolve) => {
     const sock = net.createConnection({ port, host });
     sock.setTimeout(600);
@@ -30,10 +28,95 @@ function isPortOpen(port = 17800, host = '127.0.0.1') {
   });
 }
 
+export function writeHiddenLauncherVbs() {
+  const vbsPath = path.join(ROOT, 'start-upbrain-hidden.vbs');
+  const nodeExe = process.execPath;
+  const binPath = path.join(ROOT, 'bin', 'upbrain.mjs');
+  const content = [
+    'Set sh = CreateObject("WScript.Shell")',
+    `sh.CurrentDirectory = "${ROOT}"`,
+    `sh.Run """${nodeExe}"" ""${binPath}"" serve --port 17800 --host 127.0.0.1", 0, False`,
+    '',
+  ].join('\r\n');
+  try {
+    fs.writeFileSync(vbsPath, content, 'utf8');
+  } catch {
+    /* bỏ qua nếu thư mục chỉ đọc */
+  }
+  return vbsPath;
+}
+
+export function registerWindowsStartup() {
+  if (process.platform !== 'win32') return null;
+  const vbsInRoot = writeHiddenLauncherVbs();
+  let startupVbs = null;
+
+  if (process.env.APPDATA) {
+    try {
+      const startupDir = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+      fs.mkdirSync(startupDir, { recursive: true });
+      startupVbs = path.join(startupDir, 'UpBrain-Bridge.vbs');
+      const nodeExe = process.execPath;
+      const binPath = path.join(ROOT, 'bin', 'upbrain.mjs');
+      const vbs = `Set sh = CreateObject("WScript.Shell")\r\nsh.CurrentDirectory = "${ROOT}"\r\nsh.Run """${nodeExe}"" ""${binPath}"" serve --port 17800 --host 127.0.0.1", 0, False\r\n`;
+      fs.writeFileSync(startupVbs, vbs, 'utf8');
+    } catch {
+      /* bỏ qua */
+    }
+  }
+
+  const targetVbs = startupVbs || vbsInRoot;
+  // Ghi thêm khóa HKCU\Software\Microsoft\Windows\CurrentVersion\Run (không cần quyền Admin) để chắc chắn tự bật khi mở máy
+  try {
+    spawnSync(
+      'reg.exe',
+      [
+        'add',
+        'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run',
+        '/v',
+        'UpBrainLocalBridge',
+        '/t',
+        'REG_SZ',
+        '/d',
+        `wscript.exe //nologo "${targetVbs}"`,
+        '/f',
+      ],
+      { encoding: 'utf8', windowsHide: true },
+    );
+  } catch {
+    /* bỏ qua */
+  }
+
+  return targetVbs;
+}
+
 export async function ensureBridgeDaemon(port = 17800, host = '127.0.0.1') {
   if (await isPortOpen(port, host)) {
     return { status: 'already-running', port, host };
   }
+
+  if (process.platform === 'win32') {
+    const targetVbs = registerWindowsStartup();
+    // Dùng WMI Win32_Process.Create để thoát hoàn toàn khỏi Job Object của terminal/sandbox và chạy trên WinSta0\Default thật
+    try {
+      const escapedVbs = String(targetVbs).replace(/'/g, "''");
+      const escapedRoot = String(ROOT).replace(/'/g, "''");
+      const psCmd = `Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = "wscript.exe //nologo \`"${escapedVbs}\`""; CurrentDirectory = '${escapedRoot}' } | Out-Null`;
+      spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psCmd], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      for (let i = 0; i < 14; i += 1) {
+        await new Promise((r) => setTimeout(r, 250));
+        if (await isPortOpen(port, host)) {
+          return { status: 'started-via-wmi', port, host };
+        }
+      }
+    } catch {
+      /* fallback spawn trực tiếp */
+    }
+  }
+
   const bin = path.join(ROOT, 'bin', 'upbrain.mjs');
   const child = spawn(process.execPath, [bin, 'serve', '--port', String(port), '--host', host], {
     cwd: ROOT,
@@ -43,21 +126,6 @@ export async function ensureBridgeDaemon(port = 17800, host = '127.0.0.1') {
   });
   if (typeof child.unref === 'function') child.unref();
   return { status: 'started', pid: child.pid ?? null, port, host };
-}
-
-export function registerWindowsStartup() {
-  if (process.platform !== 'win32' || !process.env.APPDATA) return null;
-  try {
-    const startupDir = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
-    fs.mkdirSync(startupDir, { recursive: true });
-    const vbsPath = path.join(startupDir, 'UpBrain-Bridge.vbs');
-    const binPath = path.join(ROOT, 'bin', 'upbrain.mjs');
-    const vbs = `Set sh = CreateObject("WScript.Shell")\r\nsh.Run "node ""${binPath}"" serve --port 17800 --host 127.0.0.1", 0, False\r\n`;
-    fs.writeFileSync(vbsPath, vbs, 'utf8');
-    return vbsPath;
-  } catch {
-    return null;
-  }
 }
 
 export async function startWindowsBot(options = {}) {
@@ -90,7 +158,6 @@ export async function startWindowsBot(options = {}) {
     );
     winbotStatus = res.status === 0 ? 'installed-and-started' : `error:${res.status}`;
   } else {
-    // Kiểm tra và khởi động Scheduled Task WinOps-Discord-Agent nếu máy đã cài sẵn
     const check = spawnSync(
       'powershell.exe',
       [

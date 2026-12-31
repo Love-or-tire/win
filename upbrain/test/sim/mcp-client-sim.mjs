@@ -22,7 +22,10 @@ function check(name, pass, detail = '') {
   console.log(`${pass ? 'ĐẠT ' : 'HỎNG'} ${name}${detail ? ` — ${detail}` : ''}`);
 }
 
-const child = spawn(process.execPath, [BIN, 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'] });
+const child = spawn(process.execPath, [BIN, 'mcp'], {
+  stdio: ['pipe', 'pipe', 'pipe'],
+  env: { ...process.env, UPBRAIN_NO_AUTO_BRIDGE: '1' },
+});
 let stdout = '';
 let stderr = '';
 child.stdout.setEncoding('utf8');

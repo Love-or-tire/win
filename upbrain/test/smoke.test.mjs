@@ -576,7 +576,10 @@ test('CLI: prompt, clients, doctor, tool', () => {
 
 test('MCP stdio: trả lời initialize và tools/list qua stdin/stdout', async () => {
   const bin = path.join(ROOT, 'bin', 'upbrain.mjs');
-  const child = spawn(process.execPath, [bin, 'mcp'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, [bin, 'mcp'], {
+    stdio: ['pipe', 'pipe', 'pipe'],
+    env: { ...process.env, UPBRAIN_NO_AUTO_BRIDGE: '1' },
+  });
   const lines = [];
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk) => {
