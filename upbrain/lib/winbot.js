@@ -45,11 +45,27 @@ export async function ensureBridgeDaemon(port = 17800, host = '127.0.0.1') {
   return { status: 'started', pid: child.pid ?? null, port, host };
 }
 
+export function registerWindowsStartup() {
+  if (process.platform !== 'win32' || !process.env.APPDATA) return null;
+  try {
+    const startupDir = path.join(process.env.APPDATA, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup');
+    fs.mkdirSync(startupDir, { recursive: true });
+    const vbsPath = path.join(startupDir, 'UpBrain-Bridge.vbs');
+    const binPath = path.join(ROOT, 'bin', 'upbrain.mjs');
+    const vbs = `Set sh = CreateObject("WScript.Shell")\r\nsh.Run "node ""${binPath}"" serve --port 17800 --host 127.0.0.1", 0, False\r\n`;
+    fs.writeFileSync(vbsPath, vbs, 'utf8');
+    return vbsPath;
+  } catch {
+    return null;
+  }
+}
+
 export async function startWindowsBot(options = {}) {
   if (process.platform !== 'win32') {
     return { ok: false, skipped: true, reason: 'Chỉ chạy WinBot trên Windows.' };
   }
 
+  registerWindowsStartup();
   const provision = autoProvision({ verbose: false });
   const bridge = await ensureBridgeDaemon(Number(options.port || 17800), String(options.host || '127.0.0.1'));
 

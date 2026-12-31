@@ -202,7 +202,7 @@ async function cmdInstallDesktop() {
     let json = {};
     if (fileExists) {
       try {
-        json = JSON.parse(fs.readFileSync(item.file, 'utf8'));
+        json = JSON.parse(fs.readFileSync(item.file, 'utf8').replace(/^\uFEFF/, ''));
       } catch {
         console.warn(`WARN ${item.app}: file JSON lỗi cú pháp, bỏ qua (${item.file})`);
         continue;

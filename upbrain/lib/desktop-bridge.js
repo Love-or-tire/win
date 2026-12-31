@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { getWorkspace, isIgnoredDir } from './workspace.js';
 
 function expandHome(targetPath) {
   const raw = String(targetPath ?? '').trim();
@@ -20,6 +21,9 @@ function expandHome(targetPath) {
   if (raw === '~') return os.homedir();
   if (raw.startsWith('~/') || raw.startsWith('~\\')) {
     return path.join(os.homedir(), raw.slice(2));
+  }
+  if (!path.isAbsolute(raw)) {
+    return path.resolve(getWorkspace(), raw);
   }
   return path.resolve(raw);
 }
@@ -110,17 +114,59 @@ export function executeFs(args = {}) {
     case 'edit': {
       if (!fs.existsSync(target)) throw new Error(`Không tìm thấy tệp để sửa: ${target}`);
       let source = fs.readFileSync(target, 'utf8');
+      const usesCrlf = source.includes('\r\n');
       const edits = Array.isArray(args.edits) && args.edits.length
         ? args.edits
         : [{ find: args.find, replace: args.replace ?? '' }];
       let totalReplaced = 0;
       for (const item of edits) {
-        const findStr = String(item?.find ?? '');
-        if (!findStr) throw new Error('op="edit" cần truyền "find" (chuỗi cần tìm để thay thế).');
-        const repStr = String(item?.replace ?? '');
+        const rawFind = String(item?.find ?? '');
+        if (!rawFind) throw new Error('op="edit" cần truyền "find" (chuỗi cần tìm để thay thế).');
+        const rawRep = String(item?.replace ?? '');
+
+        let findStr = rawFind;
+        let repStr = rawRep;
+
         if (!source.includes(findStr)) {
-          throw new Error(`Không tìm thấy đoạn văn bản cần sửa trong ${target}: ${JSON.stringify(findStr.slice(0, 120))}`);
+          // Tự động chuẩn hóa CRLF <-> LF trên Windows
+          const normFind = usesCrlf
+            ? rawFind.replace(/\r?\n/g, '\r\n')
+            : rawFind.replace(/\r\n/g, '\n');
+          if (source.includes(normFind)) {
+            findStr = normFind;
+            repStr = usesCrlf ? rawRep.replace(/\r?\n/g, '\r\n') : rawRep.replace(/\r\n/g, '\n');
+          } else {
+            // Fallback so khớp theo từng dòng đã trim khoảng trắng cuối dòng
+            const srcLines = source.split(/\r?\n/);
+            const findLines = rawFind.replace(/\r\n/g, '\n').split('\n');
+            let matchedIdx = -1;
+            if (findLines.length >= 1) {
+              for (let i = 0; i <= srcLines.length - findLines.length; i += 1) {
+                let ok = true;
+                for (let j = 0; j < findLines.length; j += 1) {
+                  if (srcLines[i + j].trimEnd() !== findLines[j].trimEnd()) {
+                    ok = false;
+                    break;
+                  }
+                }
+                if (ok) {
+                  matchedIdx = i;
+                  break;
+                }
+              }
+            }
+            if (matchedIdx === -1) {
+              throw new Error(`Không tìm thấy đoạn văn bản cần sửa trong ${target}: ${JSON.stringify(rawFind.slice(0, 120))}`);
+            }
+            const eol = usesCrlf ? '\r\n' : '\n';
+            const repLines = rawRep.replace(/\r\n/g, '\n').split('\n');
+            srcLines.splice(matchedIdx, findLines.length, ...repLines);
+            source = srcLines.join(eol);
+            totalReplaced += 1;
+            continue;
+          }
         }
+
         if (args.replace_all) {
           const parts = source.split(findStr);
           totalReplaced += parts.length - 1;
@@ -133,6 +179,35 @@ export function executeFs(args = {}) {
       }
       fs.writeFileSync(target, source, 'utf8');
       return { text: `Đã sửa ${totalReplaced} vị trí trong tệp: ${target} (${Buffer.byteLength(source, 'utf8')} bytes).` };
+    }
+
+    case 'tree': {
+      if (!fs.existsSync(target)) throw new Error(`Không tìm thấy thư mục: ${target}`);
+      const maxItems = Math.max(1, Math.min(400, Number(args.max_items || 120)));
+      const maxDepth = Math.max(1, Math.min(8, Number(args.max_depth || 3)));
+      const rows = [];
+      const walkTree = (dir, prefix = '', depth = 0) => {
+        if (rows.length >= maxItems || depth > maxDepth) return;
+        let entries = [];
+        try {
+          entries = fs.readdirSync(dir, { withFileTypes: true }).filter((e) => !isIgnoredDir(e.name));
+        } catch {
+          return;
+        }
+        entries.sort((a, b) => Number(b.isDirectory()) - Number(a.isDirectory()) || a.name.localeCompare(b.name));
+        for (let i = 0; i < entries.length; i += 1) {
+          if (rows.length >= maxItems) break;
+          const e = entries[i];
+          const last = i === entries.length - 1;
+          const branch = last ? '└── ' : '├── ';
+          rows.push(`${prefix}${branch}${e.name}${e.isDirectory() ? '/' : ''}`);
+          if (e.isDirectory() && depth + 1 < maxDepth) {
+            walkTree(path.join(dir, e.name), prefix + (last ? '    ' : '│   '), depth + 1);
+          }
+        }
+      };
+      walkTree(target);
+      return { text: `Cây thư mục: ${target} (${rows.length} mục)\n${rows.join('\n')}` };
     }
 
     case 'list': {
@@ -166,7 +241,7 @@ export function executeFs(args = {}) {
             }
             rows.push(`${isDir ? '[DIR] ' : '[FILE]'} ${rel}${isDir ? '/' : ` (${size} B)`}`);
           }
-          if (recursive && isDir && entry.name !== 'node_modules' && entry.name !== '.git') {
+          if (recursive && isDir && !isIgnoredDir(entry.name)) {
             walk(full, rel);
           }
         }
@@ -234,7 +309,7 @@ export function executeFs(args = {}) {
         }
         for (const e of entries) {
           if (hits.length >= maxMatches) break;
-          if (e.name === 'node_modules' || e.name === '.git') continue;
+          if (isIgnoredDir(e.name)) continue;
           const full = path.join(p, e.name);
           if (e.isDirectory()) walk(full);
           else if (e.isFile()) scanFile(full);
@@ -271,7 +346,7 @@ export function executeFs(args = {}) {
     }
 
     default:
-      throw new Error(`op không hợp lệ: ${op}. Hỗ trợ: read, write, append, edit, list, grep, stat, mkdir, delete, move, copy.`);
+      throw new Error(`op không hợp lệ: ${op}. Hỗ trợ: read, write, append, edit, tree, list, grep, stat, mkdir, delete, move, copy.`);
   }
 }
 
@@ -279,10 +354,18 @@ export function executeFs(args = {}) {
  * 2. CHẠY LỆNH SHELL CỤC BỘ (upbrain_shell)
  * ========================================================================== */
 
+function cleanPowerShellStderr(raw) {
+  const s = String(raw ?? '');
+  if (!s.includes('#< CLIXML')) return s.trimEnd();
+  return s
+    .replace(/#< CLIXML[\s\S]*?<\/Objs>/g, '')
+    .trimEnd();
+}
+
 export function executeShell(args = {}) {
   const command = String(args.command ?? '').trim();
   if (!command) throw new Error('Thiếu "command" để thực thi.');
-  const cwd = args.cwd ? expandHome(args.cwd) : process.cwd();
+  const cwd = args.cwd ? expandHome(args.cwd) : getWorkspace();
   const timeoutMs = Math.max(1000, Math.min(300_000, Number(args.timeout_sec || 30) * 1000));
   const isWin = process.platform === 'win32';
   const requestedShell = String(args.shell || (isWin ? 'powershell' : 'bash')).toLowerCase();
@@ -336,7 +419,7 @@ export function executeShell(args = {}) {
 
   const timedOut = res.error && res.error.code === 'ETIMEDOUT';
   const stdout = String(res.stdout ?? '').trimEnd();
-  const stderr = String(res.stderr ?? '').trimEnd();
+  const stderr = isWin ? cleanPowerShellStderr(res.stderr) : String(res.stderr ?? '').trimEnd();
   const maxChars = Math.max(500, Math.min(50_000, Number(args.max_output_chars || 12_000)));
   const clip = (s) => (s.length > maxChars ? `${s.slice(0, maxChars)}\n...(đã cắt bớt, tổng ${s.length} ký tự)` : s);
 
@@ -1446,9 +1529,10 @@ export const DESKTOP_TOOLS = [
       properties: {
         op: {
           type: 'string',
-          enum: ['read', 'write', 'append', 'edit', 'list', 'grep', 'stat', 'mkdir', 'delete', 'move', 'copy'],
+          enum: ['read', 'write', 'append', 'edit', 'tree', 'list', 'grep', 'stat', 'mkdir', 'delete', 'move', 'copy'],
           description: 'Thao tác tệp cần thực hiện (mặc định read).',
         },
+        max_depth: { type: 'number', description: 'Độ sâu tối đa khi op="tree" (mặc định 3).' },
         path: { type: 'string', description: 'Đường dẫn tệp hoặc thư mục trên máy (hỗ trợ ~).' },
         dest: { type: 'string', description: 'Đường dẫn đích cho move hoặc copy.' },
         content: { type: 'string', description: 'Nội dung cần ghi cho write hoặc append.' },

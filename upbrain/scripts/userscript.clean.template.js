@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UpBrain Agent Bridge cho chat web (bản thường)
 // @namespace    https://upbrain.local
-// @version      2.1.0
+// @version      2.2.0
 // @description  Biến mọi AI bản chat miễn phí thành Agent điều khiển máy cục bộ (sửa file, chạy shell, thao tác màn hình/chuột, gỡ lỗi Chrome) + bộ luật UpBrain.
 // @match        https://chatgpt.com/*
 // @match        https://chat.openai.com/*

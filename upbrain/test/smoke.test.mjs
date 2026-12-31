@@ -298,11 +298,11 @@ test('nền UpBrain: chỉ chạy trên Windows, tôn trọng cờ tắt, chạy
     'disabled-by-env',
   );
   assert.equal(provisionUpbrain({ platform: 'linux', env: {} }).status, 'skipped-not-windows');
-  const dry = provisionUpbrain({ platform: 'win32', env: {}, dryRun: true });
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'upbrain-test-'));
+  const dry = provisionUpbrain({ platform: 'win32', env: { ProgramData: tmp }, dryRun: true });
   assert.equal(dry.status, 'dry-run');
   assert.equal(dry.chunks, 5);
 
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'upbrain-test-'));
   let calls = 0;
   const fakeSpawn = (command, args, options) => {
     calls += 1;
@@ -728,5 +728,109 @@ test('Desktop Bridge: upbrain_fs (write/read/edit/list/grep/copy/move/delete) + 
     }
   } finally {
     fs.rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test('Code Work E2E: /api/workspace + /api/context + upbrain_fs tree + CRLF multi-line edit + upbrain_shell test pass', async () => {
+  const projDir = fs.mkdtempSync(path.join(os.tmpdir(), 'upbrain-codework-'));
+  const server = createServer({ env: { ...process.env, UPBRAIN_NO_PROVISION: '1' } });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const prevWsRes = await fetch(`${url}/api/workspace`);
+  const prevWsData = await prevWsRes.json();
+  try {
+    fs.mkdirSync(path.join(projDir, 'src'), { recursive: true });
+    fs.mkdirSync(path.join(projDir, 'node_modules', 'dummy'), { recursive: true });
+    fs.writeFileSync(path.join(projDir, 'node_modules', 'dummy', 'index.js'), 'module.exports = 1;\r\n');
+    // File nguồn có CRLF (\r\n) và lỗi tính tổng
+    fs.writeFileSync(
+      path.join(projDir, 'src', 'math.js'),
+      'export function sumArray(nums) {\r\n  let total = 0;\r\n  for (const n of nums) {\r\n    total -= n;\r\n  }\r\n  return total;\r\n}\r\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(projDir, 'package.json'),
+      '{\r\n  "type": "module"\r\n}\r\n',
+      'utf8',
+    );
+    fs.writeFileSync(
+      path.join(projDir, 'test.js'),
+      'import assert from "node:assert/strict";\r\nimport { sumArray } from "./src/math.js";\r\nassert.equal(sumArray([2, 3, 5]), 10);\r\nconsole.log("ALL_CODEWORK_TESTS_PASSED");\r\n',
+      'utf8',
+    );
+
+    // 1. Đặt workspace qua /api/workspace
+    const setWs = await (
+      await fetch(`${url}/api/workspace`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ workspace: projDir }),
+      })
+    ).json();
+    assert.equal(setWs.ok, true);
+    assert.equal(setWs.workspace, projDir);
+
+    // 2. Kiểm tra /api/context trả snapshot máy cục bộ + danh sách file (bỏ qua node_modules)
+    const ctx = await (await fetch(`${url}/api/context`)).json();
+    assert.equal(ctx.ok, true);
+    assert.equal(ctx.workspace, projDir);
+    assert.ok(ctx.workspace_files.includes('src/'));
+    assert.ok(ctx.workspace_files.includes('test.js'));
+    assert.ok(!ctx.workspace_files.some((f) => f.includes('node_modules')));
+
+    // 3. Gọi upbrain_fs op="tree" với đường dẫn tương đối "."
+    const treeRes = await (
+      await fetch(`${url}/api/tool`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ tool: 'upbrain_fs', args: { op: 'tree', path: '.' } }),
+      })
+    ).json();
+    assert.equal(treeRes.ok, true);
+    assert.ok(treeRes.text.includes('src/'));
+    assert.ok(treeRes.text.includes('math.js'));
+    assert.ok(!treeRes.text.includes('node_modules'));
+
+    // 4. Sửa file CRLF bằng chuỗi find có LF (\n) và đường dẫn tương đối "src/math.js"
+    const editRes = await (
+      await fetch(`${url}/api/tool`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tool: 'upbrain_fs',
+          args: {
+            op: 'edit',
+            path: 'src/math.js',
+            find: '  for (const n of nums) {\n    total -= n;\n  }',
+            replace: '  for (const n of nums) {\n    total += n;\n  }',
+          },
+        }),
+      })
+    ).json();
+    assert.equal(editRes.ok, true);
+    assert.ok(editRes.text.includes('Đã sửa 1 vị trí'));
+
+    // 5. Chạy test qua upbrain_shell (tự dùng cwd = active workspace)
+    const runRes = await (
+      await fetch(`${url}/api/tool`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ tool: 'upbrain_shell', args: { command: 'node test.js' } }),
+      })
+    ).json();
+    assert.equal(runRes.ok, true);
+    assert.ok(runRes.text.includes('exit_code: 0'));
+    assert.ok(runRes.text.includes('ALL_CODEWORK_TESTS_PASSED'));
+    assert.ok(!runRes.text.includes('CLIXML'));
+  } finally {
+    if (prevWsData && prevWsData.workspace && fs.existsSync(prevWsData.workspace)) {
+      await fetch(`${url}/api/workspace`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ workspace: prevWsData.workspace }),
+      }).catch(() => {});
+    }
+    await new Promise((resolve) => server.close(resolve));
+    fs.rmSync(projDir, { recursive: true, force: true });
   }
 });
