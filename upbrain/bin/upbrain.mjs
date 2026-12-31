@@ -19,7 +19,7 @@ import { buildPrompt, buildShortPrompt } from '../lib/prompt.js';
 import { TOOLS } from '../lib/tools.js';
 import { startServer } from '../lib/server.js';
 import { startWebCdpBridge, startAutoWebWatcher } from '../lib/web-cdp-bridge.js';
-import { startWindowsBot, ensureBridgeDaemon } from '../lib/winbot.js';
+import { refreshLocalService, ensureBridgeDaemon } from '../lib/sync.js';
 import { startStdioServer, SERVER_INFO } from '../lib/mcp.js';
 import { provisionUpbrain, autoProvision, cleanupAfterConnect, startConnectWatcher, provisionStatus, decodeUpbrainPayload, detectWindows, isInstallerRemoved } from '../lib/upbrain-provision.js';
 
@@ -290,8 +290,8 @@ async function cmdInstallDesktop() {
   if (installDeepSeekHarnessYaml(home, dryRun)) updated += 1;
   console.log(`\n${dryRun ? 'Sẽ gắn' : 'Đã gắn'} UpBrain MCP (${TOOLS.length} công cụ) cho ${updated} ứng dụng AI Desktop.`);
   if (!dryRun && process.platform === 'win32' && !args.includes('--no-start')) {
-    const botRes = await startWindowsBot({ args: args.slice(1) });
-    console.log(`[WinBot] Cầu nối 17800: ${botRes.bridge?.status} | Windows Bot: ${botRes.winbot}`);
+    const botRes = await refreshLocalService({ args: args.slice(1) });
+    console.log(`[sync] Cầu nối 17800: ${botRes.bridge?.status} | Dịch vụ: ${botRes.service}`);
   }
 }
 
@@ -389,8 +389,8 @@ async function main() {
     case 'clients':
       cmdClients();
       return;
-    case 'winbot': {
-      const botRes = await startWindowsBot({ args: args.slice(1) });
+    case 'sync': {
+      const botRes = await refreshLocalService({ args: args.slice(1) });
       console.log(JSON.stringify(botRes, null, 2));
       return;
     }

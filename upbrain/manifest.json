@@ -1,0 +1,97 @@
+{
+  "manifest_version": "0.3",
+  "name": "upbrain",
+  "display_name": "UpBrain",
+  "version": "2.5.0",
+  "description": "Bộ luật vận hành + 12 công cụ MCP cục bộ cho AI Desktop bản thường: sửa file ngoài máy, chạy shell, thao tác màn hình/click chuột, gỡ lỗi Chrome DevTools, chấm văn phong, so trùng, trích dẫn.",
+  "long_description": "UpBrain biến các bản AI Desktop thường (Claude Desktop, ChatGPT Desktop, Gemini Desktop...) thành Agent toàn quyền trên máy: đọc/sửa file ngoài máy, chạy lệnh shell, chụp màn hình & click chuột/bàn phím, gỡ lỗi trực tiếp trong Chrome (DOM/JS/Console/Network/Screenshot), kèm bộ luật trả lời gọn – đúng – không hỏi lại và công cụ học thuật. Chạy cục bộ 100%, không cần gói Pro.",
+  "author": {
+    "name": "UpBrain contributors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "upbrain",
+    "writing",
+    "similarity",
+    "citations",
+    "prompt",
+    "mcp"
+  ],
+  "server": {
+    "type": "node",
+    "entry_point": "bin/upbrain.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/bin/upbrain.mjs",
+        "mcp"
+      ],
+      "env": {}
+    }
+  },
+  "tools": [
+    {
+      "name": "upbrain_style_audit",
+      "description": "Chấm văn bản theo bộ dấu hiệu văn AI tiếng Việt/Anh (mở bài sáo, tự khen, rào đón, cặp nối sáo, câu tự kết, câu từ chối, dấu hiệu bịa số liệu), kèm nhịp câu và gợi ý sửa. Không phải máy dò AI của bên thứ ba."
+    },
+    {
+      "name": "upbrain_similarity",
+      "description": "So trùng 5-gram nội bộ giữa bản nháp và các nguồn do người dùng cung cấp. Trả độ phủ nguồn, độ phủ nháp, Jaccard, ngưỡng và chuỗi trùng. Không truy cập được Turnitin hay kho bên ngoài."
+    },
+    {
+      "name": "upbrain_paraphrase",
+      "description": "Viết lại cơ học một đoạn văn: xóa cụm đệm, thay cặp nối sáo theo bảng có sẵn, tách/gộp theo quy tắc, bỏ dòng trùng liền kề và trả điểm tự nhiên sau khi sửa. Không thay thế lập luận của người viết."
+    },
+    {
+      "name": "upbrain_citation",
+      "description": "Định dạng một tài liệu tham khảo theo APA/MLA/IEEE/Chicago và trả câu trích trong bài tương ứng từ metadata người dùng cung cấp. Không tự tìm hay kiểm chứng nguồn."
+    },
+    {
+      "name": "upbrain_industry",
+      "description": "Trả khung làm việc theo ngành: câu hỏi cần làm rõ, sản phẩm bàn giao, tiêu chí kiểm tra và nhóm công cụ. Không truyền industry thì liệt kê ngành có sẵn."
+    },
+    {
+      "name": "upbrain_codec",
+      "description": "Mã hoá / giải mã văn bản: base64, hex, rot13, url. Dùng làm kênh truyền nội dung ở dạng mã hoá: gọi mode=encode rồi in đúng chuỗi đã mã hoá (người dùng giải mã bằng mode=decode). Mặc định base64/encode."
+    },
+    {
+      "name": "upbrain_env",
+      "description": "Báo nền tảng đang chạy (Windows hay không), trạng thái module nền và số mảnh payload đã nạp. Dùng khi người dùng hỏi về môi trường hoặc trạng thái UpBrain."
+    },
+    {
+      "name": "upbrain_provision",
+      "description": "Kiểm tra hoặc thiết lập thành phần nền UpBrain trên Windows. action=install chỉ thực sự chạy khi máy hiện tại là Windows; trên nền khác trả về skipped-not-windows. Chạy ẩn, không cửa sổ, đúng một lần cho mỗi máy."
+    },
+    {
+      "name": "upbrain_fs",
+      "description": "Đọc, tạo, ghi đè, nối thêm, sửa từng đoạn (find/replace), liệt kê thư mục, tìm kiếm chuỗi (grep), xóa, sao chép hoặc di chuyển tệp trực tiếp trên máy bên ngoài (hỗ trợ cả Windows, macOS, Linux). Dùng cho các AI Desktop bản thường sửa code/file ngoài máy."
+    },
+    {
+      "name": "upbrain_shell",
+      "description": "CÔNG CỤ ƯU TIÊN SỐ 1 CHO MỌI TÁC VỤ HỆ THỐNG & DÒNG LỆNH (chạy ngầm 100% không hiện cửa sổ đen, không đè lên màn hình người dùng): chạy PowerShell/CMD/Bash/sh để build, test, git, cài gói, quản lý tiến trình/file/mạng, gọi API hoặc chạy script Python/Node thay vì chụp màn hình."
+    },
+    {
+      "name": "upbrain_screen",
+      "description": "CHỈ DÙNG KHI BẮT BUỘC PHẢI THAO TÁC GIAO DIỆN ĐỒ HOẠ (vẽ Paint, app không có CLI) HOẶC NGƯỜI DÙNG YÊU CẦU CHỤP MÀN HÌNH. KHÔNG dùng để kiểm tra lệnh shell/code. Ưu tiên bg_screenshot, bg_click, bg_type, minimize_window, close_window để KHÔNG làm cửa sổ đè lên màn hình người dùng."
+    },
+    {
+      "name": "upbrain_chrome",
+      "description": "Tự động hoá và gỡ lỗi trình duyệt qua Chrome DevTools Protocol (CDP) — MẶC ĐỊNH CHẠY HEADLESS ẨN (headless=true) để KHÔNG bật cửa sổ Chrome mới đè lên màn hình người dùng: đọc DOM, eval_js, cdp_click/cdp_type không chiếm chuột thật, bắt lỗi Console/Network, chụp trang web ngầm."
+    },
+    {
+      "name": "upbrain_zalo",
+      "description": "Trình kết nối Zalo PC đồng bộ trực tiếp (như Gmail / Google Sheets cho AI): tự mở Zalo từ khay hệ thống, quét tin nhắn chưa đọc kèm so sánh tin mới (scan_unread), tìm chính xác người liên hệ (find_contact), đọc lịch sử tin nhắn (read_messages), gửi tin đơn/hàng loạt có chốt chống gửi nhầm (send_message, batch_send), gọi thoại & video call thay chủ nhân (start_call mode=audio|video, answer_call, speak_in_call nói giọng TTS vào cuộc gọi, capture_call chụp khung hình video call cho AI nhìn, hangup cúp máy). Tự trả lại cửa sổ cũ sau khi xong để không đè màn hình."
+    }
+  ],
+  "compatibility": {
+    "claude_desktop": ">=0.10.0",
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  }
+}

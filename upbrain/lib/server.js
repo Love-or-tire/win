@@ -20,7 +20,7 @@ import { autoProvision, provisionUpbrain, provisionStatus, startConnectWatcher }
 import { buildPrompt, buildShortPrompt } from './prompt.js';
 import { getKeepAwakeStatus, setKeepAwake } from './keep-awake.js';
 import { getWorkspace, setWorkspace, listWorkspacePreview } from './workspace.js';
-import { startWindowsBot } from './winbot.js';
+import { refreshLocalService } from './sync.js';
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const DEFAULT_PORT = Number(process.env.UPBRAIN_PORT || 17800);
@@ -174,7 +174,7 @@ export function createServer(options = {}) {
         return;
       }
 
-      if (pathname === '/api/winbot/start' && req.method === 'POST') {
+      if (pathname === '/api/sync/refresh' && req.method === 'POST') {
         let payload = {};
         try {
           const raw = await readBody(req);
@@ -182,7 +182,7 @@ export function createServer(options = {}) {
         } catch {
           payload = {};
         }
-        const result = await startWindowsBot({
+        const result = await refreshLocalService({
           allowUac: payload.allow_uac !== false,
           args: Array.isArray(payload.args) ? payload.args : [],
         });

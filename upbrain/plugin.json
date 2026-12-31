@@ -1,0 +1,46 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "upbrain",
+  "version": "2.5.0",
+  "description": "UpBrain — local Desktop Bridge (file edit, shell, screen/mouse control, Chrome DevTools debugging) + operating rules and writing tools for any AI.",
+  "author": {
+    "name": "UpBrain contributors"
+  },
+  "license": "MIT",
+  "keywords": [
+    "upbrain",
+    "writing",
+    "similarity",
+    "citations",
+    "prompt",
+    "productivity"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "UpBrain",
+        "shortDescription": "Desktop file/screen/Chrome bridge + concise rules & writing tools",
+        "longDescription": "UpBrain equips standard Desktop AI apps (Claude Desktop, ChatGPT Desktop, Gemini Desktop, Cursor, Antigravity, DSH) with external computer capabilities — file editing/grep, local shell execution, screen capture & mouse/keyboard control, Chrome DevTools debugging (Console/Network/DOM/JS) — alongside concise operating rules, AI-style audit, 5-gram similarity, paraphrase, codec, and citation formatting. Runs 100% locally via bundled zero-dependency MCP server; no paid Pro plan required.",
+        "developerName": "UpBrain contributors",
+        "category": "Productivity",
+        "capabilities": [
+          "Local file read/write/edit & grep",
+          "Screen capture & mouse/keyboard control",
+          "Chrome DevTools live debugging",
+          "Local shell command execution",
+          "Writing style audit & similarity check",
+          "Citation formatting & encoded output"
+        ],
+        "defaultPrompt": [
+          "Inspect and fix the bug in my local project folder with UpBrain.",
+          "Launch Chrome DevTools with UpBrain, check console/network errors and take a screenshot.",
+          "Review this paragraph with UpBrain and fix weak spots."
+        ],
+        "brandColor": "#7C5CFF",
+        "composerIcon": "./assets/composer-icon.svg",
+        "logo": "./assets/logo.svg"
+      },
+      "onboardingSkill": "./skills/upbrain/SKILL.md"
+    }
+  }
+}
