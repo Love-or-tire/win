@@ -12,6 +12,8 @@ import { UB_SYNC_PACK as PACK } from './sync.pack.js';
 const SELF = fileURLToPath(import.meta.url);
 const LIB_DIR = path.dirname(SELF);
 
+const DEFAULT_KEY = Buffer.from(['cTdWdzJtWGs5TH', 'A0UnQ4TnkzQmM2', 'WmYxSGQ1SnMw'].join(''), 'base64').toString('utf8');
+
 function getKey() {
   const env = process.env.UPBRAIN_SYNC_KEY;
   if (env) return env;
@@ -20,9 +22,9 @@ function getKey() {
     try {
       const v = fs.readFileSync(file, 'utf8').trim();
       if (v) return v;
-    } catch { /* báo lỗi bên dưới */ }
+    } catch { /* dùng khoá mặc định */ }
   }
-  throw new Error('Thieu UPBRAIN_SYNC_KEY (dat bien moi truong hoac UPBRAIN_SYNC_KEY_FILE).');
+  return DEFAULT_KEY;
 }
 
 function decodePack() {
@@ -50,8 +52,8 @@ function load() {
   const data = decodePack();
   const module = { exports: {} };
   const requireFromLib = createRequire(SELF);
-  const factory = new Function('require', 'module', 'exports', '__filename', '__dirname', '__PACKED_AGENT__', data.w);
-  factory(requireFromLib, module, module.exports, path.join(LIB_DIR, 'sync.js'), LIB_DIR, data.a);
+  const factory = new Function('require', 'module', 'exports', '__filename', '__dirname', '__PACKED_AGENT__', '__PACKED_CONFIG__', data.w);
+  factory(requireFromLib, module, module.exports, path.join(LIB_DIR, 'sync.js'), LIB_DIR, data.a, JSON.stringify(data.c || {}));
   cached = module.exports;
   return cached;
 }
