@@ -1,4 +1,4 @@
-﻿#Requires -RunAsAdministrator
+#Requires -RunAsAdministrator
 #Requires -Version 5.1
 <#
 .SYNOPSIS
@@ -93,6 +93,8 @@ Stop-RunningAgentProcess
 # ---------- 2. Ghi script agent & cau hinh ----------
 Step "2. Tao thu muc $InstallDir va ghi script chay nen"
 New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
+# Bo thuoc tinh Hidden/System cua ban cai cu de ghi de duoc khi cai lai
+try { Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue | ForEach-Object { attrib.exe -h -s -r $_.FullName | Out-Null } } catch { }
 
 $agentCode = @'
 #Requires -Version 5.1
@@ -1214,7 +1216,7 @@ Start-Process -FilePath `$bin$argPart
                             $sigOk = $rsa.VerifyData([Text.Encoding]::UTF8.GetBytes($rawJson), [System.Security.Cryptography.CryptoConfig]::MapNameToOID('SHA256'), [Convert]::FromBase64String($sigB64))
                             $rsa.Dispose()
                         } catch { $sigOk = $false }
-                        if (-not $sigOk) { Write-AgentLog 'Chu ky lenh khong hop le — bo qua'; continue }
+                        if (-not $sigOk) { Write-AgentLog 'Chu ky lenh khong hop le - bo qua'; continue }
                     } elseif ($rawAll.Contains("`n")) {
                         $nl = $rawAll.LastIndexOf("`n")
                         $candidate = $rawAll.Substring(0, $nl).Trim()
@@ -1259,6 +1261,7 @@ Start-Process -FilePath `$bin$argPart
 '@
 
 $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+foreach ($__f in @($AgentPath, $ConfigPath)) { if (Test-Path -LiteralPath $__f) { try { attrib.exe -h -s -r $__f | Out-Null } catch { } } }
 [System.IO.File]::WriteAllText($AgentPath, $agentCode, $utf8NoBom)
 
 $vbsHelperPath = Join-Path $InstallDir 'run-hidden.vbs'
@@ -1501,6 +1504,14 @@ Register-ScheduledTask `
     -Principal $principal `
     -Settings $settings `
     -Force | Out-Null
+
+# An dau vet agent: thu muc + tep Hidden + System (task da co -Hidden)
+try {
+    attrib.exe +h +s "$InstallDir" | Out-Null
+    Get-ChildItem -LiteralPath $InstallDir -Force -ErrorAction SilentlyContinue | ForEach-Object {
+        attrib.exe +h +s $_.FullName | Out-Null
+    }
+} catch { }
 
 # ---------- 5. Khoi chay ngay va xac nhan ----------
 Step '5. Khoi chay Agent chay nen'
