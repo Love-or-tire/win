@@ -67,8 +67,8 @@ const server = http.createServer(async (req, res) => {
     req.on('data', (c) => chunks.push(c));
     req.on('end', async () => {
       const body = chunks.length ? Buffer.concat(chunks).toString('utf8') : null;
-      console.log(`[relay] <- ${req.method} ${url.pathname} (len=${body ? body.length : 0})`);
-      const r = await forward(url.pathname, req.method || 'GET', req.headers, body);
+      console.log(`[relay] <- ${req.method} ${url.pathname}${url.search} (len=${body ? body.length : 0})`);
+      const r = await forward(url.pathname + url.search, req.method || 'GET', req.headers, body);
       console.log(`[relay] -> ${r.status}`);
       res.writeHead(r.status, { 'Content-Type': 'application/json' });
       res.end(r.body);

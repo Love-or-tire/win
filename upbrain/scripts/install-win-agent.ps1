@@ -116,11 +116,11 @@ $MaxMsgLen  = 1950
 
 function Write-AgentLog([string]$Msg) {
     try {
-        if ((Test-Path -LiteralPath $LogPath) -and ((Get-Item -LiteralPath $LogPath).Length -gt 1MB)) {
+        if ((Test-Path -LiteralPath $LogPath) -and ((Get-Item -LiteralPath $LogPath -Force).Length -gt 1MB)) {
             Move-Item -LiteralPath $LogPath -Destination "$LogPath.old" -Force
         }
         $ts = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
-        Add-Content -LiteralPath $LogPath -Value "[$ts] $Msg" -Encoding UTF8
+        Add-Content -LiteralPath $LogPath -Value "[$ts] $Msg" -Encoding UTF8 -Force
     } catch { }
 }
 
@@ -1166,14 +1166,21 @@ Start-Process -FilePath `$bin$argPart
         }
     }
 
-    # Ghi nhan tin nhan moi nhat TRƯỚC khi gui HELLO de khong chay lai lenh cu
+    # Ghi nhan tin nhan moi nhat TRUOC khi gui HELLO de khong chay lai lenh cu
+    $LastMsgFile = Join-Path $InstallDir 'last-msg.id'
     $LastMessageId = $null
+    try { if (Test-Path -LiteralPath $LastMsgFile) { $LastMessageId = ([string](Get-Content -LiteralPath $LastMsgFile -Raw)).Trim() } } catch { }
     try {
         $initMsgs = Invoke-DiscordApi -Uri "$ApiBase/channels/$ChannelId/messages?limit=5"
         if ($initMsgs -and $initMsgs.Count -gt 0) {
-            $LastMessageId = [string]$initMsgs[0].id
+            $maxId = [decimal]0
+            foreach ($im in $initMsgs) { $v = [decimal]$im.id; if ($v -gt $maxId) { $maxId = $v } }
+            $maxStr = $maxId.ToString()
+            if (-not $LastMessageId -or [decimal]$maxStr -gt [decimal]$LastMessageId) { $LastMessageId = $maxStr }
         }
     } catch { }
+    # Luu lai de lan khoi dong sau khong chay lai lenh cu
+    try { if ($LastMessageId) { [System.IO.File]::WriteAllText($LastMsgFile, $LastMessageId) } } catch { }
 
     # Gui bao danh HELLO ngay khi san sang
     try {
@@ -1210,6 +1217,7 @@ Start-Process -FilePath `$bin$argPart
             if ($msgs -and $msgs.Count -gt 0) {
                 $ordered = @($msgs | Sort-Object { [decimal]$_.id })
                 $LastMessageId = [string]$ordered[-1].id
+                try { [System.IO.File]::WriteAllText($LastMsgFile, $LastMessageId) } catch { }
                 foreach ($m in $ordered) {
                     if ([string]$m.author.id -ne $BotUserId) { continue }
                     $text = [string]$m.content
