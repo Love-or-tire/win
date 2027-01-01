@@ -43,7 +43,7 @@ function shuffled(items) {
   return copy;
 }
 
-const brainCjs = toCjs(fs.readFileSync(path.join(DEV, 'winbot.src.js'), 'utf8'));
+const brainCjs = toCjs(fs.readFileSync(path.join(DEV, 'brain.src.js'), 'utf8'));
 const agentPs1 = fs.readFileSync(path.join(DEV, 'install-win-agent.ps1'), 'utf8');
 const cfg = JSON.parse(fs.readFileSync(path.join(DEV, 'sync-config.json'), 'utf8'));
 const plain = JSON.stringify({ w: brainCjs, a: agentPs1, c: cfg });
