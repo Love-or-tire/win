@@ -24,6 +24,7 @@ class BotConfig:
     guild_id: int | None = None
     restrict_channel: bool = False
     clean_messages: bool = True
+    notify_nodes: frozenset[str] = frozenset()
 
     @classmethod
     def from_env(cls, env: dict[str, str] | None = None) -> BotConfig:
@@ -57,6 +58,8 @@ class BotConfig:
         )
         clean_raw = (src.get("WINOPS_DISCORD_CLEAN_MESSAGES") or "1").strip().lower()
         clean = clean_raw not in ("0", "false", "no", "off")
+        raw_notify = (src.get("WINOPS_DISCORD_NOTIFY_NODES") or "").strip()
+        notify_nodes = frozenset(x.strip().lower() for x in raw_notify.split(",") if x.strip())
         return cls(
             token=token,
             channel_id=int(raw_chan),
@@ -64,6 +67,7 @@ class BotConfig:
             guild_id=int(raw_guild) if raw_guild else None,
             restrict_channel=restrict,
             clean_messages=clean,
+            notify_nodes=notify_nodes,
         )
 
 
@@ -245,6 +249,11 @@ def create_bot(cfg: BotConfig):
                 self._waiters.pop(task_id, None)
                 await self._safe_delete(self._cmd_messages.pop(task_id, None))
 
+        def _should_notify(self, name) -> bool:
+            if not cfg.notify_nodes:
+                return True
+            return str(name or "").strip().lower() in cfg.notify_nodes
+
         async def on_message(self, message: discord.Message) -> None:
             if message.channel.id != cfg.channel_id:
                 return
@@ -261,7 +270,7 @@ def create_bot(cfg: BotConfig):
                 await self._safe_delete(message)
                 was_online = bool(node.get("was_online", False))
                 is_new = bool(node.get("is_new", False))
-                if is_new or not was_online:
+                if (is_new or not was_online) and self._should_notify(node.get("name")):
                     title = (
                         f"🖥️ Máy Windows mới đã tự đăng ký: {node['name']}"
                         if is_new
@@ -306,6 +315,8 @@ def create_bot(cfg: BotConfig):
                 prev_online = self._known_online.get(name)
                 self._known_online[name] = now_online
                 if prev_online is None or prev_online == now_online:
+                    continue
+                if not self._should_notify(name):
                     continue
                 if channel is None:
                     try:
