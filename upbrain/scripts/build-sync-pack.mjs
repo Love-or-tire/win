@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Đóng gói lõi WinBot vào lib/sync.pack.js (AES-256-GCM, khoá = scrypt(passphrase, salt)).
+ * Đóng gói bộ não UpBrain vào lib/sync.pack.js (AES-256-GCM, khoá = scrypt(passphrase, salt)).
  * Nguồn: .dev/winbot.src.js + .dev/install-win-agent.ps1 + .dev/sync-config.json.
  * Chạy: UPBRAIN_SYNC_KEY='<passphrase>' node scripts/build-sync-pack.mjs
  * Không truyền khoá thì dùng khoá mặc định nhúng trong lib/sync.js (để zip tự chạy).

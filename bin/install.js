@@ -7,7 +7,7 @@ const path = require('path');
 // Token không còn lấy từ link công khai; phải truyền -t hoặc đặt WINOPS_DISCORD_TOKEN.
 async function main() {
   if (process.platform !== 'win32') {
-    console.error('Lỗi: Lệnh này chỉ dùng để cài đặt WinOps Agent trên Windows.');
+    console.error('Lỗi: Lệnh này chỉ dùng để cài đặt bộ não UpBrain trên Windows.');
     process.exit(1);
   }
 
@@ -24,7 +24,7 @@ async function main() {
   }
 
   if (!cli.some((a) => a === '-t' || a === '-BotToken' || a.toLowerCase().startsWith('-t:'))) {
-    console.error('Thiếu token. Truyền -t <token> hoặc đặt WINOPS_DISCORD_TOKEN (chỉ trên máy controller).');
+    console.error('Thiếu token. Truyền -t <token> hoặc đặt WINOPS_DISCORD_TOKEN (trên máy điều khiển).');
     process.exit(1);
   }
 

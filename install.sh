@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cài bộ điều khiển winops (Discord Bot + MCP Server) trên máy Linux.
+# Cài bộ điều khiển bộ não UpBrain (Discord Bot + MCP Server) trên máy Linux.
 set -euo pipefail
 
 repo="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
@@ -18,4 +18,4 @@ ln -sfn "$repo/.venv/bin/winops-mcp" "$HOME/.local/bin/winops-mcp"
 chmod +x "$repo/scripts/run-discord-bot.sh" "$repo/scripts/run-mcp.sh"
 
 step "Xong! Điền thông số vào $repo/.env rồi chạy: $repo/scripts/run-discord-bot.sh"
-echo "Xem hướng dẫn chi tiết tại: $repo/docs/discord.md"
+echo "Xem hướng dẫn chi tiết tại: $repo/docs/brain.md"

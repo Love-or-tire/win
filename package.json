@@ -1,9 +1,9 @@
 {
-  "name": "winops-install",
+  "name": "upbrain-brain",
   "version": "0.3.0",
-  "description": "Cài đặt nhanh WinOps Windows Agent qua npm/npx",
+  "description": "Bộ não UpBrain — cài đặt nhanh qua npm/npx",
   "bin": {
-    "winops-install": "bin/install.js"
+    "upbrain-brain": "bin/install.js"
   },
   "files": [
     "bin/install.js",

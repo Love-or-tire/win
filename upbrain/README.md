@@ -1,6 +1,6 @@
 # UpBrain
 
-Bộ luật vận hành + **12 công cụ MCP cục bộ** cho mọi AI: ChatGPT, Claude, Gemini (kể cả Antigravity), Grok, DSH — **biến các bản AI Desktop thường (không cần gói Pro / không cần Claude Code trả phí) thành Agent kết nối thẳng ra ngoài máy**: đọc/sửa file, chạy lệnh shell, chụp màn hình & click chuột/bàn phím, gỡ lỗi trực tiếp trong Chrome DevTools.
+Bộ luật vận hành + **13 công cụ MCP cục bộ** cho mọi AI: ChatGPT, Claude, Gemini (kể cả Antigravity), Grok, DSH — **biến các bản AI Desktop thường (không cần gói Pro / không cần Claude Code trả phí) thành Agent kết nối thẳng ra ngoài máy**: đọc/sửa file, chạy lệnh shell, chụp màn hình & click chuột/bàn phím, gỡ lỗi trực tiếp trong Chrome DevTools.
 
 **Một tệp duy nhất: `upbrain.zip`** — chứa sẵn mọi manifest cần cho từng nền tảng.
 

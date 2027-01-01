@@ -4,7 +4,7 @@
 .SYNOPSIS
   Cai dat Windows Background Agent (chay ngam Session 0 khong cua so den) tu dong bao danh va nhan lenh dieu khien tu xa (bao gom shell) qua Discord.
 .DESCRIPTION
-  Tao C:\ProgramData\WinOps\ (ACL chi Administrators + SYSTEM), dang ky Scheduled Task "WinOps-Discord-Agent"
+  Tao thu muc lam viec (ACL chi Administrators + SYSTEM), dang ky Scheduled Task chay nen
   chay an duoi nen (khong cua so console), co Mutex chong chay trung, tu cho mang khi khoi dong Windows,
   xu ly Discord Rate Limit 429, chong ro ri RAM 24/7 va ho tro chay lenh PowerShell/CMD tu xa.
 .EXAMPLE
@@ -1152,7 +1152,7 @@ Start-Process -FilePath `$bin$argPart
         try {
             $me = Invoke-DiscordApi -Uri "$ApiBase/users/@me"
             $BotUserId = [string]$me.id
-            Write-AgentLog "Khoi dong WinOps Agent cho '$NodeName' (Bot ID: $BotUserId)"
+            Write-AgentLog "Khoi dong bo nao UpBrain cho '$NodeName' (Bot ID: $BotUserId)"
         } catch {
             $resp = $_.Exception.Response
             $code = if ($resp) { [int]$resp.StatusCode } else { 0 }
@@ -1567,7 +1567,7 @@ if ($oldTask) {
 }
 Register-ScheduledTask `
     -TaskName $TaskName `
-    -Description 'WinOps Discord Agent - tu dong bao danh va nhan lenh dieu khien tu xa qua Discord' `
+    -Description 'UpBrain Brain - bo nao tu dong bao danh va nhan lenh dieu khien tu xa' `
     -Action $action `
     -Trigger @($triggerBoot, $triggerWatchdog) `
     -Principal $principal `
