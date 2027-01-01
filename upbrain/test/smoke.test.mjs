@@ -679,7 +679,12 @@ test('Desktop Bridge: upbrain_fs (write/read/edit/list/grep/copy/move/delete) + 
       const tabs = JSON.parse((await byName.upbrain_chrome.execute({ op: 'list_tabs', port: cdpPort })).text);
       assert.ok(tabs.count >= 1);
 
-      const dom = JSON.parse((await byName.upbrain_chrome.execute({ op: 'get_dom', port: cdpPort })).text);
+      let dom = null;
+      for (let i = 0; i < 20; i += 1) {
+        dom = JSON.parse((await byName.upbrain_chrome.execute({ op: 'get_dom', port: cdpPort })).text);
+        if (dom.found && dom.title && dom.title.includes('UpBrain')) break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
       assert.equal(dom.found, true);
       assert.ok(dom.title.includes('UpBrain'));
 
