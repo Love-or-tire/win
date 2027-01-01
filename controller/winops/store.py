@@ -107,11 +107,20 @@ def upsert_node(payload: dict[str, Any]) -> dict[str, Any]:
     meta_json = json.dumps(payload, ensure_ascii=False)
     with connect() as conn:
         existing = conn.execute(
-            "SELECT name, first_seen_utc FROM nodes WHERE lower(name)=lower(?)", (name,)
+            "SELECT name, first_seen_utc, last_seen_utc FROM nodes WHERE lower(name)=lower(?)", (name,)
         ).fetchone()
         canonical_name = existing["name"] if existing else name
         first_seen = existing["first_seen_utc"] if existing else now
         is_new = existing is None
+        was_online = False
+        if existing is not None:
+            try:
+                last = datetime.fromisoformat(existing["last_seen_utc"])
+                if last.tzinfo is None:
+                    last = last.replace(tzinfo=timezone.utc)
+                was_online = (datetime.now(timezone.utc) - last).total_seconds() <= ONLINE_TTL_SECONDS
+            except Exception:
+                was_online = False
         conn.execute(
             """
             INSERT INTO nodes (
@@ -155,6 +164,7 @@ def upsert_node(payload: dict[str, Any]) -> dict[str, Any]:
     node = get_node(canonical_name)
     assert node is not None
     node["is_new"] = is_new
+    node["was_online"] = was_online
     return node
 
 

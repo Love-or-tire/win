@@ -259,11 +259,15 @@ def create_bot(cfg: BotConfig):
                 node = event["node"]
                 self._known_online[node["name"]] = True
                 await self._safe_delete(message)
-                if kind == protocol.PREFIX_HELLO and node.get("is_new"):
-                    embed = discord.Embed(
-                        title=f"🖥️ Máy Windows mới đã tự đăng ký: {node['name']}",
-                        color=0x2ECC71,
+                was_online = bool(node.get("was_online", False))
+                is_new = bool(node.get("is_new", False))
+                if is_new or not was_online:
+                    title = (
+                        f"🖥️ Máy Windows mới đã tự đăng ký: {node['name']}"
+                        if is_new
+                        else f"🟢 Máy Windows đã online: {node['name']}"
                     )
+                    embed = discord.Embed(title=title, color=0x2ECC71)
                     embed.add_field(name="Hệ điều hành", value=node["os_name"] or "Windows", inline=True)
                     embed.add_field(name="IP cục bộ", value=f"`{node['local_ip'] or 'N/A'}`", inline=True)
                     embed.add_field(
@@ -271,7 +275,11 @@ def create_bot(cfg: BotConfig):
                         value=f"CPU `{node['cpu_pct']}%` · RAM `{node['ram_pct']}%` · Disk `{node['disk_used_pct']}%`",
                         inline=False,
                     )
-                    await message.channel.send(embed=embed)
+                    mentions = " ".join(f"<@{u}>" for u in sorted(cfg.allowed_users))
+                    try:
+                        await message.channel.send(content=mentions or None, embed=embed)
+                    except Exception:
+                        await message.channel.send(embed=embed)
             elif kind == protocol.PREFIX_RESULT:
                 task_id = event["task_id"]
                 fut = self._waiters.get(task_id)
