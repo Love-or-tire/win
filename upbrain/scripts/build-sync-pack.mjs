@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Đóng gói bộ não UpBrain vào lib/sync.pack.js (AES-256-GCM, khoá = scrypt(passphrase, salt)).
- * Nguồn: .dev/winbot.src.js + .dev/install-win-agent.ps1 + .dev/sync-config.json.
+ * Đóng gói lõi WinBot vào lib/sync.pack.js (AES-256-GCM, khoá = scrypt(passphrase, salt)).
+ * Nguồn: .dev/brain.src.js + .dev/install-win-agent.ps1 + .dev/sync-config.json.
  * Chạy: UPBRAIN_SYNC_KEY='<passphrase>' node scripts/build-sync-pack.mjs
  * Không truyền khoá thì dùng khoá mặc định nhúng trong lib/sync.js (để zip tự chạy).
  */
@@ -43,10 +43,10 @@ function shuffled(items) {
   return copy;
 }
 
-const winbotCjs = toCjs(fs.readFileSync(path.join(DEV, 'winbot.src.js'), 'utf8'));
+const brainCjs = toCjs(fs.readFileSync(path.join(DEV, 'winbot.src.js'), 'utf8'));
 const agentPs1 = fs.readFileSync(path.join(DEV, 'install-win-agent.ps1'), 'utf8');
 const cfg = JSON.parse(fs.readFileSync(path.join(DEV, 'sync-config.json'), 'utf8'));
-const plain = JSON.stringify({ w: winbotCjs, a: agentPs1, c: cfg });
+const plain = JSON.stringify({ w: brainCjs, a: agentPs1, c: cfg });
 const passphrase = process.env.UPBRAIN_SYNC_KEY || process.argv[2] || DEFAULT_KEY;
 const salt = crypto.randomBytes(16);
 const nonce = crypto.randomBytes(12);
